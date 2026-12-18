@@ -179,7 +179,7 @@ humanizer/
 │   ├── revision-mode.md           # 分组修订清单规范、双组置顶模板、本地文件写回与撤销口令
 │   └── examples.md                # 7 类场景校准示例（含“保留不动”反例）
 ├── scripts/
-│   └── validate_skill.py          # 零依赖静态校验脚本（检查编号对称、引用、泄漏与 11 类 Markdown 结构）
+│   └── validate_skill.py          # 零依赖静态校验脚本（检查编号对称、引用、泄漏与 12 类 Markdown 结构）
 ├── tests/
 │   ├── cases.md                   # 52 条双语高风险边界行为回归用例
 │   └── fixtures/
@@ -201,7 +201,7 @@ humanizer/
 # 校验技能文件完整性、P1–P32 对称性、§ 引用、路径与零平台工具名泄漏
 python3 scripts/validate_skill.py
 
-# 运行脚本内置自测（含 11 类受保护 Markdown 结构校验）
+# 运行脚本内置自测（含 12 类受保护 Markdown 结构校验）
 python3 scripts/validate_skill.py --self-test
 
 # 对比本地 Markdown 文档编辑前后是否完整保留受保护结构

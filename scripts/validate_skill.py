@@ -8,7 +8,7 @@ Modes:
   python3 scripts/validate_skill.py --self-test
       Run unit/mutation tests for Markdown structure extraction and edge-case parsing.
   python3 scripts/validate_skill.py --check-markdown ORIGINAL.md EDITED.md
-      Verify that all 11 protected Markdown structural elements remain identical after editing.
+      Verify that all 12 protected Markdown structural elements remain identical after editing.
 """
 
 from __future__ import annotations
@@ -97,15 +97,37 @@ def _strip_yaml_scalar(value: str) -> str:
     return value
 
 
-def extract_frontmatter_block(text: str) -> str:
-    """Extract YAML frontmatter block supporting UTF-8 BOM, LF, CRLF, and empty frontmatter."""
+def extract_frontmatter_block(text: str, *, strict_yaml: bool = True) -> str:
+    """Extract YAML frontmatter block supporting UTF-8 BOM, LF, CRLF, and empty frontmatter.
+
+    When strict_yaml=True, rejects non-empty blocks that lack a top-level YAML key
+    or contain unindented non-comment prose lines without `:`, preventing a leading
+    thematic break (`---`) from swallowing Markdown content into frontmatter.
+    """
     match = re.match(r"\A\ufeff?---[ \t]*\r?\n(.*?\r?\n)?---[ \t]*(?:\r?\n|\Z)", text, flags=re.DOTALL)
-    return match.group(0) if match else ""
+    if not match:
+        return ""
+    if not strict_yaml:
+        return match.group(0)
+    inner = match.group(1) or ""
+    if not inner.strip():
+        return match.group(0)
+    yaml_key_re = re.compile(r"""^(?:[A-Za-z0-9_.-]+|"[^"\n]+"|'[^'\n]+')[ \t]*:(?:[ \t]|$)""")
+    has_key = False
+    for ln in inner.splitlines():
+        stripped = ln.strip()
+        if not stripped or stripped.startswith("#") or ln[0].isspace():
+            continue
+        if yaml_key_re.match(ln):
+            has_key = True
+        else:
+            return ""
+    return match.group(0) if has_key else ""
 
 
 def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
     errors: List[str] = []
-    block = extract_frontmatter_block(text)
+    block = extract_frontmatter_block(text, strict_yaml=False)
     if not block:
         return {}, ["SKILL.md 缺少合法的 YAML frontmatter（须以 --- 开头并闭合）"]
 
@@ -127,8 +149,10 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
             continue
         key, raw_val = line.split(":", 1)
         key = key.strip()
+        raw_trimmed = raw_val.strip()
+        is_quoted = bool(raw_trimmed and raw_trimmed[0] in ("'", '"'))
         val_stripped = _strip_yaml_scalar(raw_val)
-        if re.match(r"^[|>](?:[+-]?\d?|\d[+-]?)$", val_stripped):
+        if not is_quoted and re.match(r"^[|>](?:[+-]?\d?|\d[+-]?)$", val_stripped):
             raw_block: List[str] = []
             i += 1
             while i < len(inner_lines):
@@ -619,7 +643,7 @@ def validate_repo() -> List[str]:
 
 
 # ---------------------------------------------------------------------------
-# 11-element Markdown structure preservation check
+# 12-element Markdown structure preservation check
 # ---------------------------------------------------------------------------
 
 
@@ -905,6 +929,15 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
                 k += 1
     table_rows = [prose_lines[idx].strip() for idx in sorted(table_indices)]
 
+    prose_no_code_no_comments = re.sub(
+        r"<!--.*?-->",
+        lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)),
+        prose_no_code,
+        flags=re.DOTALL,
+    )
+    prose_no_comment_lines = prose_no_code_no_comments.splitlines() if prose_no_code_no_comments else []
+    unquoted_no_comment_lines = [bq_prefix_re.sub("", ln) for ln in prose_no_comment_lines]
+
     # Extract ATX headings and CommonMark Setext headings in document order
     setext_underline_re = re.compile(r"^ {0,3}(?:=+|-+)\s*$")
     non_setext_prev_re = re.compile(
@@ -921,19 +954,13 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             and (idx - 1) not in table_indices
             and bq_prefixes[idx] == bq_prefixes[idx - 1]
             and setext_underline_re.match(uline)
-            and unquoted_lines[idx - 1].strip()
-            and not non_setext_prev_re.match(unquoted_lines[idx - 1])
+            and unquoted_no_comment_lines[idx - 1].strip()
+            and not non_setext_prev_re.match(unquoted_no_comment_lines[idx - 1])
         ):
             heading_entries.append((idx - 1, f"{prose_lines[idx - 1]}\n{prose_lines[idx]}"))
             setext_underline_indices.add(idx)
     headings = [text_val for _, text_val in sorted(heading_entries, key=lambda pair: pair[0])]
 
-    prose_no_code_no_comments = re.sub(
-        r"<!--.*?-->",
-        lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)),
-        prose_no_code,
-        flags=re.DOTALL,
-    )
     link_targets = extract_link_targets(prose_no_code_no_comments)
     placeholders = re.findall(
         r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补(?:[：:][^\]\n]+)?\]",
@@ -941,19 +968,26 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
         flags=re.IGNORECASE,
     )
 
-    # Extract ordered list steps per CommonMark (supports `1.` and `1)`; avoids wrapped prose like `2025. We...`)
+    # Extract ordered list steps per CommonMark (supports `1.`, `1)`, and lazy continuation; avoids `2025. We...`)
     ordered_steps: List[str] = []
     ordered_step_re = re.compile(r"^(\s*)(\d+)([.)])\s+")
+    block_interrupt_re = re.compile(r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+|(?:[-*_][ \t]*){3,}$)")
     in_ordered_list = False
+    in_lazy_cont = False
+    last_step_num = 0
+    last_step_delim = ""
     for idx, uline in enumerate(unquoted_lines):
         if idx > 0 and bq_prefixes[idx] != bq_prefixes[idx - 1]:
             in_ordered_list = False
+            in_lazy_cont = False
         if not uline.strip():
             in_ordered_list = False
+            in_lazy_cont = False
             continue
         m_step = ordered_step_re.match(uline)
         if m_step:
             step_num = int(m_step.group(2))
+            step_delim = m_step.group(3)
             prev_allows_list = (
                 idx == 0
                 or bq_prefixes[idx] != bq_prefixes[idx - 1]
@@ -961,15 +995,29 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
                 or (idx - 1) in setext_underline_indices
                 or bool(re.match(r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+)", unquoted_lines[idx - 1]))
             )
-            if step_num == 1 or prev_allows_list or in_ordered_list:
+            lazy_continues = in_lazy_cont and step_delim == last_step_delim and step_num == last_step_num + 1
+            if step_num == 1 or prev_allows_list or (in_ordered_list and not in_lazy_cont) or lazy_continues:
                 ordered_steps.append(prose_lines[idx])
                 in_ordered_list = True
+                in_lazy_cont = False
+                last_step_num = step_num
+                last_step_delim = step_delim
             else:
                 in_ordered_list = False
+                in_lazy_cont = False
         elif in_ordered_list and re.match(r"^\s+\S", uline):
+            continue
+        elif (
+            in_ordered_list
+            and idx not in table_indices
+            and idx not in setext_underline_indices
+            and not block_interrupt_re.match(uline)
+        ):
+            in_lazy_cont = True
             continue
         else:
             in_ordered_list = False
+            in_lazy_cont = False
 
     explicit_ids = extract_explicit_ids(prose_no_code)
 
@@ -1048,10 +1096,11 @@ def run_self_test() -> List[str]:
     if compare_markdown_bytes(sample, prose_edit):
         errors.append("self-test 失败：纯散文修改被误报为结构变更")
 
-    # 2. 11 single-element mutations must each be caught
+    # 2. 12 single-element mutations must each be caught
     mutations = [
         ("line_endings", sample.replace(b"\n", b"\r\n")),
         ("trailing_newline", sample[:-1]),
+        ("utf8_bom", b"\xef\xbb\xbf" + sample),
         ("frontmatter", sample.replace(b"version: 1.0", b"version: 2.0")),
         ("fenced_code", sample.replace(b"echo quoted", b"echo mutated")),
         ("headings", sample.replace(b"# Guide", b"# Updated Guide")),
@@ -1338,6 +1387,23 @@ def run_self_test() -> List[str]:
     if comment_link_struct["headings"]:
         errors.append(f"self-test 失败：链接参考定义后的 `---` 误判为 Setext 标题：{comment_link_struct['headings']!r}")
 
+    # 8l. Quoted YAML `|`/`>` scalars, leading thematic break `---`, ordered-list lazy continuation, and comment before `---`
+    quoted_pipe_meta, quoted_pipe_errs = parse_frontmatter('---\nname: humanizer\ndescription: "|"\nlicense: MIT\n---\n')
+    if quoted_pipe_errs or quoted_pipe_meta.get("description") != "|":
+        errors.append(f"self-test 失败：带引号 `|` 标量误判为块标量：{quoted_pipe_errs!r}, {quoted_pipe_meta!r}")
+
+    leading_hr = extract_markdown_structures(b"---\n# Heading 1\n---\n# Heading 2\n")
+    if leading_hr["frontmatter"] or leading_hr["headings"] != ["# Heading 1", "# Heading 2"]:
+        errors.append(f"self-test 失败：开头水平分隔线误吞为 frontmatter：{leading_hr!r}")
+
+    lazy_steps = extract_markdown_structures(b"1. First step\nlazy continuation\n2. Second step\n")["ordered_steps"]
+    if lazy_steps != ["1. First step", "2. Second step"]:
+        errors.append(f"self-test 失败：有序列表懒续行导致后续步骤漏检：{lazy_steps!r}")
+
+    comment_hr = extract_markdown_structures(b"<!-- note -->\n---\nBody\n")
+    if comment_hr["headings"]:
+        errors.append(f"self-test 失败：HTML 注释后的 `---` 误判为 Setext 标题：{comment_hr['headings']!r}")
+
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
     if fixture_path.is_file():
@@ -1405,7 +1471,7 @@ def main() -> int:
             for e in errs:
                 print(f"  - {e}", file=sys.stderr)
             return 1
-        print("OK: all 11 protected Markdown structures match.")
+        print("OK: all 12 protected Markdown structures match.")
         return 0
 
     errs = validate_repo()
