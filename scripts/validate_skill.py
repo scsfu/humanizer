@@ -288,36 +288,36 @@ def extract_sections(text: str) -> Tuple[Set[int], Set[str]]:
     """
     if text.startswith("\ufeff"):
         text = text[1:]
-    cleaned = strip_fenced_blocks(text)
+    cleaned = re.sub(r"<!--.*?-->", "", strip_fenced_blocks(text), flags=re.DOTALL)
     top_level: Set[int] = set()
     subsections: Set[str] = set()
     current_top: Optional[int] = None
-    in_unnumbered_sub = False
+    in_sub_heading = False
 
     for line in cleaned.splitlines():
         m_top = re.match(r"^ {0,3}##\s+(\d+)\.", line)
         if m_top:
             current_top = int(m_top.group(1))
             top_level.add(current_top)
-            in_unnumbered_sub = False
+            in_sub_heading = False
             continue
 
         if re.match(r"^ {0,3}##\s+", line):
             current_top = None
-            in_unnumbered_sub = False
+            in_sub_heading = False
             continue
 
         m_sub_heading = re.match(r"^ {0,3}###\s+(\d+\.\d+)\b", line)
         if m_sub_heading:
             subsections.add(m_sub_heading.group(1))
-            in_unnumbered_sub = False
+            in_sub_heading = True
             continue
 
         if re.match(r"^ {0,3}###\s+", line):
-            in_unnumbered_sub = True
+            in_sub_heading = True
             continue
 
-        if current_top is not None and not in_unnumbered_sub:
+        if current_top is not None and not in_sub_heading:
             m_item = re.match(r"^(\d+)\.\s+", line)
             if m_item:
                 subsections.add(f"{current_top}.{m_item.group(1)}")
@@ -659,6 +659,15 @@ def extract_and_mask_inline_code(prose: str) -> Tuple[List[str], str]:
     n = len(prose)
 
     while i < n:
+        if prose.startswith("<!--", i):
+            end_comment = prose.find("-->", i + 4)
+            if end_comment != -1:
+                close_end = end_comment + 3
+                masked_chunk = "".join("\n" if ch == "\n" else " " for ch in prose[i:close_end])
+                out_chars.append(masked_chunk)
+                i = close_end
+                continue
+
         if prose[i] == "\\":
             j = i
             while j < n and prose[j] == "\\":
@@ -814,7 +823,7 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
     # Reference link definitions: [label]: https://... or [label]: <https://...> "optional title"
     ref_targets: List[str] = []
     ref_re = re.compile(
-        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
+        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[((?:\\.|[^\\\]\n])+)\]:(?:[ \t]*\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
         flags=re.MULTILINE,
     )
     rem_chars = list(remaining)
@@ -856,7 +865,7 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
     cleaned_no_tags = tag_re.sub(" ", cleaned)
     _, cleaned_no_links = _extract_inline_links(cleaned_no_tags)
     ref_re = re.compile(
-        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
+        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[((?:\\.|[^\\\]\n])+)\]:(?:[ \t]*\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
         flags=re.MULTILINE,
     )
     cleaned_no_links = ref_re.sub(" ", cleaned_no_links)
@@ -865,8 +874,9 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
         " ",
         cleaned_no_links,
     )
-    for m in re.finditer(r"(?<!\\)\{#([a-zA-Z0-9_.:-]+)\}", cleaned_no_links):
-        ids.append(m.group(1))
+    for m in re.finditer(r"((?:\\)*)\{#([\w.:-]+)\}", cleaned_no_links):
+        if len(m.group(1)) % 2 == 0:
+            ids.append(m.group(2))
 
     return ids
 
@@ -903,11 +913,21 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
         for ln in prose_no_code_lines
     ]
     unquoted_lines = [bq_prefix_re.sub("", ln) for ln in prose_no_code_lines]
+    unquoted_raw_lines = [bq_prefix_re.sub("", ln) for ln in prose_lines]
+    indented_code_re = re.compile(r"^(?: {4,}|\t)")
 
-    # Detect GFM pipe tables (single-column pipe-bordered or multi-column with/without outer pipes)
+    def _count_gfm_cells(line: str) -> int:
+        s = line.strip()
+        if s.startswith("|"):
+            s = s[1:]
+        if re.search(r"(?:^|[^\\])(?:\\\\)*\|$", s):
+            s = s[:-1]
+        return len(re.split(r"(?<!\\)(?:\\\\)*\|", s))
+
+    # Detect GFM pipe tables (single-column pipe-bordered or multi-column with matching column counts)
     table_indices: Set[int] = set()
     delim_re = re.compile(
-        r"^\s*(?:\|\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)*\s*\||\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?)\s*$"
+        r"^ {0,3}(?:\|\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)*\s*\||\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?)\s*$"
     )
     for idx, uline in enumerate(unquoted_lines):
         if (
@@ -915,6 +935,8 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             and bq_prefixes[idx] == bq_prefixes[idx - 1]
             and delim_re.match(uline)
             and "|" in unquoted_lines[idx - 1]
+            and not indented_code_re.match(unquoted_raw_lines[idx - 1])
+            and _count_gfm_cells(unquoted_lines[idx - 1]) == _count_gfm_cells(uline)
         ):
             table_indices.add(idx - 1)
             table_indices.add(idx)
@@ -924,25 +946,27 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
                 and bq_prefixes[k] == bq_prefixes[idx]
                 and unquoted_lines[k].strip()
                 and "|" in unquoted_lines[k]
+                and not indented_code_re.match(unquoted_raw_lines[k])
             ):
                 table_indices.add(k)
                 k += 1
     table_rows = [prose_lines[idx].strip() for idx in sorted(table_indices)]
 
-    prose_no_code_no_comments = re.sub(
-        r"<!--.*?-->",
-        lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)),
-        prose_no_code,
-        flags=re.DOTALL,
-    )
-    prose_no_comment_lines = prose_no_code_no_comments.splitlines() if prose_no_code_no_comments else []
-    unquoted_no_comment_lines = [bq_prefix_re.sub("", ln) for ln in prose_no_comment_lines]
-
-    # Extract ATX headings and CommonMark Setext headings in document order
+    # Extract ATX headings and CommonMark Setext headings (including multi-line Setext) in document order
     setext_underline_re = re.compile(r"^ {0,3}(?:=+|-+)\s*$")
     non_setext_prev_re = re.compile(
         r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|(?:=+|-+)\s*$|\[(?:\\.|[^\\\]\n])+\]:)"
     )
+
+    def _is_setext_paragraph_line(line_idx: int) -> bool:
+        return (
+            line_idx not in table_indices
+            and line_idx not in setext_underline_indices
+            and bool(unquoted_lines[line_idx].strip())
+            and not indented_code_re.match(unquoted_raw_lines[line_idx])
+            and not non_setext_prev_re.match(unquoted_lines[line_idx])
+        )
+
     heading_entries: List[Tuple[int, str]] = []
     setext_underline_indices: Set[int] = set()
     for idx, uline in enumerate(unquoted_lines):
@@ -951,24 +975,29 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
         elif (
             idx > 0
             and idx not in table_indices
-            and (idx - 1) not in table_indices
             and bq_prefixes[idx] == bq_prefixes[idx - 1]
             and setext_underline_re.match(uline)
-            and unquoted_no_comment_lines[idx - 1].strip()
-            and not non_setext_prev_re.match(unquoted_no_comment_lines[idx - 1])
+            and _is_setext_paragraph_line(idx - 1)
         ):
-            heading_entries.append((idx - 1, f"{prose_lines[idx - 1]}\n{prose_lines[idx]}"))
+            start = idx - 1
+            while (
+                start > 0
+                and bq_prefixes[start - 1] == bq_prefixes[idx]
+                and _is_setext_paragraph_line(start - 1)
+            ):
+                start -= 1
+            heading_entries.append((start, "\n".join(prose_lines[start : idx + 1])))
             setext_underline_indices.add(idx)
     headings = [text_val for _, text_val in sorted(heading_entries, key=lambda pair: pair[0])]
 
-    link_targets = extract_link_targets(prose_no_code_no_comments)
+    link_targets = extract_link_targets(prose_no_code)
     placeholders = re.findall(
         r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补(?:[：:][^\]\n]+)?\]",
-        prose_no_code_no_comments,
+        prose_no_code,
         flags=re.IGNORECASE,
     )
 
-    # Extract ordered list steps per CommonMark (supports `1.`, `1)`, and lazy continuation; avoids `2025. We...`)
+    # Extract ordered list steps per CommonMark (supports `1.`, `1)`, and lazy continuation; excludes indented code)
     ordered_steps: List[str] = []
     ordered_step_re = re.compile(r"^(\s*)(\d+)([.)])\s+")
     block_interrupt_re = re.compile(r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+|(?:[-*_][ \t]*){3,}$)")
@@ -986,6 +1015,14 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             continue
         m_step = ordered_step_re.match(uline)
         if m_step:
+            indent_str = m_step.group(1)
+            is_indented_code_line = (len(indent_str) >= 4 or "\t" in indent_str) and not in_ordered_list and not (
+                idx > 0
+                and bq_prefixes[idx] == bq_prefixes[idx - 1]
+                and bool(re.match(r"^ {0,3}(?:[-*+]|\d+[.)])\s+", unquoted_lines[idx - 1]))
+            )
+            if is_indented_code_line:
+                continue
             step_num = int(m_step.group(2))
             step_delim = m_step.group(3)
             prev_allows_list = (
@@ -1403,6 +1440,41 @@ def run_self_test() -> List[str]:
     comment_hr = extract_markdown_structures(b"<!-- note -->\n---\nBody\n")
     if comment_hr["headings"]:
         errors.append(f"self-test 失败：HTML 注释后的 `---` 误判为 Setext 标题：{comment_hr['headings']!r}")
+
+    # 8m. Multi-line HTML comments, 4-space indented code, multi-line Setext, `{#id}` escapes/CJK, GFM table cols, multiline ref defs, and extract_sections
+    ml_comment = extract_markdown_structures(
+        b"<!--\n# Commented Heading\n1. Commented Step\n`commented_code`\n-->\n"
+        b"<!-- a | b -->\n| --- | --- |\n| 1 | 2 |\n"
+        b"Keep `<!-- inline -->` visible\n"
+    )
+    if ml_comment["headings"] or ml_comment["ordered_steps"] or ml_comment["table_rows"]:
+        errors.append(f"self-test 失败：多行 HTML 注释内结构未被忽略：{ml_comment!r}")
+    if ml_comment["inline_code"] != ["`<!-- inline -->`"]:
+        errors.append(f"self-test 失败：HTML 注释与行内代码交互异常：{ml_comment['inline_code']!r}")
+
+    indented_code = extract_markdown_structures(b"    indented code\n---\n\n    1. indented code step\n")
+    if indented_code["headings"] or indented_code["ordered_steps"]:
+        errors.append(f"self-test 失败：4 空格缩进代码块误判为标题或步骤：{indented_code!r}")
+
+    ml_setext = extract_markdown_structures(b"First line\nSecond line\n===\n")["headings"]
+    if ml_setext != ["First line\nSecond line\n==="]:
+        errors.append(f"self-test 失败：多行 Setext 标题丢失前序行：{ml_setext!r}")
+
+    cjk_ids = extract_markdown_structures("\\\\{#after-escaped-bs} \\{#still-escaped} {#中文-id}\n".encode("utf-8"))["explicit_ids"]
+    if cjk_ids != ["after-escaped-bs", "中文-id"]:
+        errors.append(f"self-test 失败：显式锚点转义或 CJK 识别异常：{cjk_ids!r}")
+
+    bad_tbl = extract_markdown_structures(b"a | b\n--- | --- | ---\n1 | 2 | 3\n")["table_rows"]
+    if bad_tbl:
+        errors.append(f"self-test 失败：列数不匹配的伪表格被误提取：{bad_tbl!r}")
+
+    ml_refs = extract_markdown_structures(b"[ref1]:\n  https://example.com/ml\n[a \\] b]: https://example.com/esc\n")["link_targets"]
+    if ml_refs != ["[ref1]: https://example.com/ml", "[a \\] b]: https://example.com/esc"]:
+        errors.append(f"self-test 失败：跨行或含转义括号的链接参考定义漏检：{ml_refs!r}")
+
+    _, sec_subs = extract_sections("## 1. Top\n### 1.1 Sub\n1. First\n2. Second\n")
+    if sec_subs != {"1.1"}:
+        errors.append(f"self-test 失败：### N.M 子节内有序列表误造子节号：{sec_subs!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"

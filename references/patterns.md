@@ -110,7 +110,7 @@
 - **识别**：用含糊的关系词掩盖具体角色或动作（“与……关系密切/有关联”、`associated with`、`connected to`、`linked to`、`involved in`）。
 - **处理**：原文已交代具体角色或动作时直接写明；原文未交代时保持原概括度，**不猜测职位或关系**。
 - **改前**：I was involved in the family bakery from the age of ten, with responsibility for folding boxes. / 他与该乐团关系密切，具体负责票务。
-- **改后**：At ten, I folded boxes in the family bakery. / 他负责该乐团的票务。
+- **改后**：From age ten, I folded boxes in the family bakery. / 他负责该乐团的票务。
 - **保留**：原文未交代具体角色的客观陈述（“他与该乐团有关联，具体角色尚不清楚”），以及统计/研究中的“相关性”结论（不可改成因果）。
 
 ### P15. 句尾浅层分词与“彰显了”尾巴（Shallow -ing Phrases & “彰显了” Tails）
