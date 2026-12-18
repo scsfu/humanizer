@@ -30,7 +30,7 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 
 | Mode | Trigger Examples | Behavior & Output |
 | :--- | :--- | :--- |
-| **Default Edit** | humanize / polish / remove AI tone | Edits only affected parts; processes long docs section-by-section without collapsing into a summary; returns clean text unchanged if no issues exist. |
+| **Default Edit** | humanize / polish / remove AI tone / aggressive cleanup | Edits only affected parts; processes long docs section-by-section without collapsing into a summary; returns clean text unchanged if no issues exist. |
 | **Review Only** | review only / annotate without rewriting | Flags vague claims, missing sources, contradictions, and wordiness with concrete fix directions—no full rewrite, no file changes. |
 | **Draft from Notes** | draft from bullet points / minutes / `git diff` | Scales length strictly to source material; reports only observed facts and marks required missing fields as `[待补：...]`. |
 | **Plain / De-hype** | tone down marketing / write plainly | Opt-in only. Strips empty hype and superlatives while keeping verifiable claims, rankings, guarantees, effect magnitudes, metrics, fact-backed degree, and author arguments/criticism. |
@@ -81,6 +81,15 @@ git clone https://github.com/scsfu/humanizer.git ~/.codex/skills/humanizer
 git clone https://github.com/scsfu/humanizer.git .claude/skills/humanizer
 ```
 
+### Common Prompts
+
+- **Default edit**: `"Humanize this draft: [paste text]"`
+- **Keep structure**: `"Remove AI tone without deleting or merging sentences (bounded): [paste text]"`
+- **Review only**: `"Review only without rewriting: docs/guide.md"`
+- **Draft from notes**: `"Draft release notes from these bullet points without inventing facts: [paste notes]"`
+- **Grouped revision list**: `"Give me a grouped revision list and replace jargon: [paste text]"` (then reply with per-item undo/keep commands)
+- **Plain / De-hype**: `"Tone down the marketing hype while keeping numbers, rankings, and guarantees: [paste text]"`
+
 ## Project Preferences (`.shuorenhua.md`)
 
 Copy [`.shuorenhua.example.md`](.shuorenhua.example.md) to `.shuorenhua.md` in your project root (keep the three Chinese section headings verbatim so the skill matches them reliably; entries underneath can be in English or Chinese):
@@ -101,7 +110,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # Zero-dependency validator (P1–P32 parity, refs, leaks, 11 Markdown guards)
 ├── tests/
-│   ├── cases.md                   # 26 bilingual behavioral regression cases
+│   ├── cases.md                   # 30 bilingual behavioral regression cases
 │   └── fixtures/
 │       └── structure.md           # Multi-element Markdown preservation fixture
 ├── .github/

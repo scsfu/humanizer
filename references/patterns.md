@@ -60,7 +60,7 @@
 - **识别**：连续多句机械重复同一主语或动作序列，或整段反复走同一种起承转合模板。
 - **处理**：自然合并或调整句首结构，保留各项动作与时间关系。
 - **改前**：She checked the address. She checked the number on the door. She knocked.
-- **改后**：She checked the address against the number on the door before she knocked.
+- **改后**：She checked the address and the number on the door, then knocked.
 - **保留**：有意的排比与修辞节奏（“我看过记录。我问过当事人。我仍然不能确定。” / `"She came. She saw. She conquered."`）。
 
 ### P8. 万能破折号连接（Dashes as the Universal Connector）`【弱单独信号】`
@@ -86,7 +86,7 @@
 - **识别**：施事者明确、却用被动语态回避责任或制造官僚腔（尤其在道歉、退款、失误说明中）。
 - **处理**：改为主动句并补回原文已明确的施事者。
 - **改前**：An error was made on our end and you were charged twice. A refund was issued today.
-- **改后**：We charged you twice. I'm sorry about that. We refunded the extra charge today.
+- **改后**：We made an error and charged you twice. We refunded the extra charge today.
 - **保留**：施事者未知、不重要、紧凑界面标签（`"No configuration needed"`）或体裁要求客观时（“样本已被污染，原因尚未确认”），**绝不凭空编造**“系统”“团队”“研究人员”当主语。
 
 ---
@@ -118,7 +118,7 @@
 
 ### P16. 宣传册腔调（Sales Language）
 - **识别**：旅游/软文套话与无事实依据的空洞吹捧（“堪称……梦想天堂”、“breathtaking”、“nestled in the heart of”、“must-visit”）。
-- **处理**：默认改稿下，将上述旅游/软文套话替换为原文已提供的客观特征；没有参数时不造参数。保留作者的主观评价为评价，不要改写成实测结论。**产品/商业推介中的真实热情、纯程度夸饰（如“全新”“极致”“完美融合”）、营销口号、优惠信息与行动号召（CTA）默认保留，仅在用户明确开启“写平实 / 去营销味”模式时才降调或删除**（报道中转述他方宣传语则保留归属、不代为降调）。
+- **处理**：默认改稿下，将上述旅游/软文套话替换为原文已提供的客观特征；没有参数时不造参数。保留作者的主观评价为评价，不要改写成实测结论。**产品/商业推介中的真实热情、纯程度夸饰（如“全新”“极致”“完美融合”）、营销口号、优惠信息与行动号召（CTA）默认保留，仅在用户明确开启“写平实 / 去营销味”模式时才降调或删除**（保留项见 `SKILL.md` §2；报道中转述他方宣传语则保留归属、不代为降调）。
 
 ### P17. 空洞借权威（Borrowed Authority）
 - **处理**：区分合理的履历/信用背书与空洞借威。原文已有实名信源或实测数据时，直接用实测数据替代泛称（`Experts say our invoice is confusing. When we asked ten people to read it, seven missed the due date.` → `We asked ten people to read our invoice. Seven missed the due date.`）。若原文只有无出处的“研究表明/专家认为”且带有实质论断，**既不编造机构名，也不删掉归因把观点变成既定事实**；保留归因边界，必要时在正文外提示补充来源。若整句既无出处又无任何实质论断（如 `Experts agree that good design matters.`），按空话处理（默认改稿可直接删；受 `bounded` / `in-place` 范围限制时按 `SKILL.md` §2 处理）。个人简介中的真实发表媒体与订阅数（如 `Financial Times`, `80,000 subscribers`）保留。
@@ -138,7 +138,7 @@
 
 ### P20. 装饰性/卖关子标题与多余 Emoji（Decorative Headings）
 - **识别**：每个标题前机械堆砌 🚀、💡、✨ 等装饰性 Emoji，无意义水平分隔线、重复标题，以及哗众取宠/卖关子式标题（headings written for effect，如 `All Six Options, On One Screen`）。
-- **处理**：清理装饰性 Emoji；将哗众取宠/卖关子式标题改回直白说明本节内容的标题（如 `All Six Options, On One Screen` → `How the six options compare`）；英文标题优先 Sentence case（除非出版规范要求 Title Case）。编辑本地文件或带目录锚点的 Markdown 文档时，默认保留原标题文字、大小写与层级，避免破坏锚点；若用户要求改标题或重排章节，同步核查站内链接。
+- **处理**：清理装饰性 Emoji；将哗众取宠/卖关子式标题改回直白说明本节内容的标题（如 `All Six Options, On One Screen` → `How the six options compare`）；英文标题优先 Sentence case（除非出版规范要求 Title Case）。编辑本地文件或带目录锚点的 Markdown 文档时，默认保留原标题文字、大小写、层级与标题内的 Emoji，避免破坏锚点；若用户要求改标题或重排章节，同步核查站内链接。
 - **保留**：传达真实状态或禁忌/警告的符号（如状态表与操作清单里的 ✅/⚠️/❌/✗；清理装饰性符号时绝不得丢失否定或禁忌语义）、流程箭头，以及契合作者声音的零星表情。
 
 ### P21. 标点与引号规范（Quotation Marks & Punctuation）`【弱单独信号】`
@@ -189,7 +189,7 @@
 
 ### P29. 中文：空泛四字词排比
 - **改前**：该方案稳定可靠、快速响应、易于维护。
-- **改后**：这套方案运行稳定、响应快，也方便维护。
+- **改后**：这套方案运行稳定可靠、响应快，也方便维护。
 - **保留**：承载独立信息的四字约束（“数量不变、顺序不变、权限不变”）；不把汉语四字节奏本身当错误，不凭空补指标，也不把具体名词换成外延更宽或更窄的近义词。
 
 ### P30. 中文：“随着……的发展”万能背景
@@ -206,6 +206,6 @@
 - **识别**：邮件回复、评审意见或工作消息中，先复述对方刚发来的条件或双方早已达成的共识，最后才给结论。
 - **处理**：结合上下文，先直接给决定或答案，再附对方需要的证据、可能改变判断的关键事实与下一步；删掉已知背景复述。若受众不明确、包含新手或面向独立文章读者，保留必要上下文与解释；运维步骤或 FAQ 的执行前条件与安全警告必须留在操作前，不得为“先给答案”挪到后面。
 - **中文改前**：如你所知，我们之前约定了接口 P99 必须控制在 400 ms 以内。压测结果已经出来了，41,228 次请求里有 99.4% 在 400 ms 内完成。所以我们今天可以上线。
-- **中文改后**：今天可以上线。41,228 次压测请求中，99.4% 在 400 ms 内完成，达到 99% 的目标。
+- **中文改后**：今天可以上线。41,228 次压测请求中，99.4% 在 400 ms 内完成，达到接口 P99 的目标。
 - **英文改前**：As you know, we agreed that we need 99% of requests under 400 ms. The results are in. Across 41,228 requests, 99.4% finished under 400 ms. So yes, we can ship today.
 - **英文改后**：Yes, we can ship today. Across 41,228 requests, 99.4% finished under 400 ms, beating our 99% target.

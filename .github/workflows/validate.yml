@@ -26,5 +26,11 @@ jobs:
       - name: Run Markdown checker self-tests
         run: python3 scripts/validate_skill.py --self-test
 
-      - name: Run Markdown CLI smoke check
-        run: python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md tests/fixtures/structure.md
+      - name: Run Markdown CLI smoke check (positive & negative)
+        run: |
+          python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md tests/fixtures/structure.md
+          python3 -c "from pathlib import Path; p = Path('tests/fixtures/structure.md'); Path('/tmp/mutated.md').write_text(p.read_text(encoding='utf-8').replace('retry_limit: 3', 'retry_limit: 9'), encoding='utf-8')"
+          if python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md /tmp/mutated.md; then
+            echo 'Expected --check-markdown to fail on mutated fenced code' >&2
+            exit 1
+          fi

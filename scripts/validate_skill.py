@@ -72,15 +72,22 @@ def _strip_yaml_scalar(value: str) -> str:
         return ""
     if value[0] in ("'", '"'):
         quote = value[0]
+        out: List[str] = []
         i = 1
         while i < len(value):
             if quote == '"' and value[i] == "\\" and i + 1 < len(value):
+                out.append(value[i : i + 2])
+                i += 2
+                continue
+            if quote == "'" and value[i] == "'" and i + 1 < len(value) and value[i + 1] == "'":
+                out.append("'")
                 i += 2
                 continue
             if value[i] == quote:
-                return value[1:i]
+                return "".join(out)
+            out.append(value[i])
             i += 1
-        return value[1:]
+        return "".join(out)
     # Unquoted scalar: strip inline `# ...` comment preceded by whitespace
     comment_match = re.search(r"[ \t]+#", value)
     if comment_match:
@@ -119,7 +126,7 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
         key, raw_val = line.split(":", 1)
         key = key.strip()
         val_stripped = _strip_yaml_scalar(raw_val)
-        if val_stripped in ("|", ">", "|-", ">-", "|+", ">+"):
+        if re.match(r"^[|>](?:[+-]?\d?|\d[+-]?)$", val_stripped):
             block_lines: List[str] = []
             i += 1
             while i < len(inner_lines):
@@ -155,9 +162,10 @@ def _match_fence_open(line: str) -> Optional[Tuple[str, str, int]]:
     """Match a CommonMark fenced code opener (including inside blockquotes).
 
     Returns (blockquote_prefix_pattern, fence_char, fence_len) or None.
-    Per CommonMark, backtick fence info strings may not contain backticks.
+    Per CommonMark, indentation is 0-3 spaces (not tabs), and backtick fence info
+    strings may not contain backticks.
     """
-    m = re.match(r"^((?:[ \t]{0,3}>[ \t]?)*)[ \t]{0,3}(`{3,}|~{3,})(.*)$", line)
+    m = re.match(r"^((?: {0,3}>[ \t]?)*) {0,3}(`{3,}|~{3,})(.*)$", line)
     if not m:
         return None
     bq_raw, fence, info = m.group(1), m.group(2), m.group(3)
@@ -165,37 +173,67 @@ def _match_fence_open(line: str) -> Optional[Tuple[str, str, int]]:
     if fence_char == "`" and "`" in info:
         return None
     bq_depth = bq_raw.count(">")
-    bq_re = r"(?:[ \t]{0,3}>[ \t]?){" + str(bq_depth) + r"}" if bq_depth else ""
+    bq_re = r"(?: {0,3}>[ \t]?){" + str(bq_depth) + r"}" if bq_depth else ""
     return bq_re, fence_char, len(fence)
 
 
-def strip_fenced_blocks(text: str) -> str:
-    """Replace fenced code blocks (```, ````, ~~~, including inside blockquotes) with empty lines."""
-    lines = text.splitlines()
-    out: List[str] = []
+def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
+    """Split text into (fenced_blocks, prose_lines, stripped_lines_preserving_line_numbers).
+
+    Closes any open blockquoted fence automatically when a line drops below its
+    blockquote prefix depth (per CommonMark container rules).
+    """
+    fenced_blocks: List[str] = []
+    prose_lines: List[str] = []
+    stripped_lines: List[str] = []
     in_fence = False
     bq_re = ""
     fence_char = ""
     fence_len = 0
+    buf: List[str] = []
 
-    for line in lines:
+    for line in text.splitlines():
+        if in_fence and bq_re and not re.match(rf"^{bq_re}", line):
+            # Blockquote container ended: close the open fence before processing this line
+            fenced_blocks.append("\n".join(buf))
+            buf = []
+            in_fence = False
+            bq_re = ""
+            fence_char = ""
+            fence_len = 0
+
         if not in_fence:
             opened = _match_fence_open(line)
             if opened:
                 in_fence = True
                 bq_re, fence_char, fence_len = opened
-                out.append("")
+                buf = [line]
+                stripped_lines.append("")
             else:
-                out.append(line)
+                prose_lines.append(line)
+                stripped_lines.append(line)
         else:
-            close_re = rf"^{bq_re}[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$"
+            buf.append(line)
+            stripped_lines.append("")
+            close_re = rf"^{bq_re} {{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$"
             if re.match(close_re, line):
+                fenced_blocks.append("\n".join(buf))
+                buf = []
                 in_fence = False
                 bq_re = ""
                 fence_char = ""
                 fence_len = 0
-            out.append("")
-    return "\n".join(out)
+
+    if in_fence and buf:
+        fenced_blocks.append("\n".join(buf))
+
+    return fenced_blocks, prose_lines, stripped_lines
+
+
+def strip_fenced_blocks(text: str) -> str:
+    """Replace fenced code blocks (```, ````, ~~~, including inside blockquotes) with empty lines."""
+    _, _, stripped_lines = _split_fenced_lines(text)
+    return "\n".join(stripped_lines)
 
 
 def extract_sections(text: str) -> Tuple[Set[int], Set[str]]:
@@ -458,7 +496,12 @@ def validate_repo() -> List[str]:
     errors.extend(fm_errors)
     errors.extend(check_patterns_and_weak_signals(files_map["SKILL.md"], files_map["references/patterns.md"]))
     errors.extend(check_cross_refs_and_paths(files_map))
-    errors.extend(check_runtime_leaks(files_map))
+    leak_files = dict(files_map)
+    for extra_rel in ("tests/cases.md", "tests/fixtures/structure.md", ".shuorenhua.example.md"):
+        extra_p = ROOT / extra_rel
+        if extra_p.is_file():
+            leak_files[extra_rel] = extra_p.read_text(encoding="utf-8")
+    errors.extend(check_runtime_leaks(leak_files))
     errors.extend(check_tone_down_parity(files_map["SKILL.md"], files_map["references/revision-mode.md"]))
     case_count, case_errors = check_cases_and_readme_parity()
     errors.extend(case_errors)
@@ -483,9 +526,17 @@ def extract_and_mask_inline_code(prose: str) -> Tuple[List[str], str]:
     n = len(prose)
 
     while i < n:
-        if prose[i] == "\\" and i + 1 < n and prose[i + 1] == "`":
-            out_chars.append(prose[i : i + 2])
-            i += 2
+        if prose[i] == "\\":
+            j = i
+            while j < n and prose[j] == "\\":
+                j += 1
+            run_len = j - i
+            if run_len % 2 == 1 and j < n and prose[j] == "`":
+                out_chars.append(prose[i : j + 1])
+                i = j + 1
+                continue
+            out_chars.append(prose[i:j])
+            i = j
             continue
 
         if prose[i] == "`":
@@ -493,9 +544,8 @@ def extract_and_mask_inline_code(prose: str) -> Tuple[List[str], str]:
             while j < n and prose[j] == "`":
                 j += 1
             tick_len = j - i
-            para_end = prose.find("\n\n", j)
-            if para_end == -1:
-                para_end = n
+            blank_match = re.search(r"\n[ \t]*\n", prose[j:])
+            para_end = j + blank_match.start() if blank_match else n
 
             k = j
             close_pos = -1
@@ -527,51 +577,77 @@ def extract_and_mask_inline_code(prose: str) -> Tuple[List[str], str]:
     return spans, "".join(out_chars)
 
 
-def extract_link_targets(prose_no_code: str) -> List[str]:
-    """Extract inline links (with balanced parentheses), autolinks, and reference definitions."""
+def _extract_inline_links(text: str) -> List[str]:
+    """Extract inline link/image destinations supporting nested brackets and quoted titles."""
     targets: List[str] = []
-    n = len(prose_no_code)
+    n = len(text)
     i = 0
 
     while i < n:
-        ch = prose_no_code[i]
-        if ch == "[" or (ch == "!" and i + 1 < n and prose_no_code[i + 1] == "["):
+        ch = text[i]
+        if ch == "[" or (ch == "!" and i + 1 < n and text[i + 1] == "["):
             start = i + 1 if ch == "!" else i
             j = start + 1
+            b_depth = 1
             found_close = -1
-            while j < n and prose_no_code[j] != "\n":
-                if prose_no_code[j] == "\\" and j + 1 < n:
+            while j < n and text[j] != "\n":
+                if text[j] == "\\" and j + 1 < n:
                     j += 2
                     continue
-                if prose_no_code[j] == "]":
-                    found_close = j
-                    break
+                if text[j] == "[":
+                    b_depth += 1
+                elif text[j] == "]":
+                    b_depth -= 1
+                    if b_depth == 0:
+                        found_close = j
+                        break
                 j += 1
 
-            if found_close != -1 and found_close + 1 < n and prose_no_code[found_close + 1] == "(":
+            if found_close != -1 and found_close + 1 < n and text[found_close + 1] == "(":
+                inner_label = text[start + 1 : found_close]
+                if "[" in inner_label:
+                    targets.extend(_extract_inline_links(inner_label))
                 p = found_close + 2
                 depth = 1
-                while p < n and prose_no_code[p] != "\n" and depth > 0:
-                    if prose_no_code[p] == "\\" and p + 1 < n:
+                in_quote: Optional[str] = None
+                while p < n and text[p] != "\n" and depth > 0:
+                    if text[p] == "\\" and p + 1 < n:
                         p += 2
                         continue
-                    if prose_no_code[p] == "(":
+                    if in_quote:
+                        if text[p] == in_quote:
+                            in_quote = None
+                        p += 1
+                        continue
+                    if text[p] in ('"', "'"):
+                        in_quote = text[p]
+                    elif text[p] == "(":
                         depth += 1
-                    elif prose_no_code[p] == ")":
+                    elif text[p] == ")":
                         depth -= 1
                         if depth == 0:
                             break
                     p += 1
                 if depth == 0:
-                    raw_dest = prose_no_code[found_close + 2 : p].strip()
+                    raw_dest = text[found_close + 2 : p].strip()
                     if raw_dest:
                         targets.append(raw_dest)
                     i = p + 1
                     continue
         i += 1
 
-    # Autolinks <https://...> / <http://...> / <mailto:...>
-    for m in re.finditer(r"<((?:https?://|mailto:)[^>\s]+)>", prose_no_code):
+    return targets
+
+
+def extract_link_targets(prose_no_code: str) -> List[str]:
+    """Extract inline links (with nested brackets & balanced parens), autolinks, and reference definitions."""
+    targets = _extract_inline_links(prose_no_code)
+
+    # Autolinks <https://...> / <http://...> / <mailto:...> / <user@example.com>
+    for m in re.finditer(
+        r"<((?:https?://|mailto:)[^>\s]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)>",
+        prose_no_code,
+    ):
         targets.append(m.group(1))
 
     # Reference link definitions: [label]: https://...
@@ -614,47 +690,32 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     frontmatter = extract_frontmatter_block(text)
     body = text[len(frontmatter) :] if frontmatter else text
 
-    fenced_code: List[str] = []
-    prose_lines: List[str] = []
-    in_fence = False
-    bq_re = ""
-    fence_char = ""
-    fence_len = 0
-    buf: List[str] = []
-
-    for line in body.splitlines():
-        if not in_fence:
-            opened = _match_fence_open(line)
-            if opened:
-                in_fence = True
-                bq_re, fence_char, fence_len = opened
-                buf = [line]
-            else:
-                prose_lines.append(line)
-        else:
-            buf.append(line)
-            close_re = rf"^{bq_re}[ \t]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$"
-            if re.match(close_re, line):
-                fenced_code.append("\n".join(buf))
-                buf = []
-                in_fence = False
-                bq_re = ""
-                fence_char = ""
-                fence_len = 0
-
-    if in_fence and buf:
-        fenced_code.append("\n".join(buf))
+    fenced_code, prose_lines, _ = _split_fenced_lines(body)
 
     prose = "\n".join(prose_lines)
-    headings = [line for line in prose_lines if re.match(r"^[ \t]{0,3}#{1,6}\s+", line)]
+    headings = [line for line in prose_lines if re.match(r"^ {0,3}#{1,6}\s+", line)]
     inline_code, prose_no_code = extract_and_mask_inline_code(prose)
     link_targets = extract_link_targets(prose_no_code)
     placeholders = re.findall(
-        r"\[TBD\]|\{\{[^}]+\}\}|\[待补[：:][^\]]+\]",
+        r"\[TBD\]|\{\{[^}\n]+\}\}|\[待补[：:][^\]\n]+\]",
         prose_no_code,
         flags=re.IGNORECASE,
     )
-    table_rows = [line.strip() for line in prose_lines if re.match(r"^\s*\|.*\|\s*$", line)]
+
+    # Detect both standard pipe-bordered rows and GFM pipe-less tables
+    table_indices: Set[int] = set()
+    delim_re = re.compile(r"^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+\s*\|?\s*$")
+    for idx, line in enumerate(prose_lines):
+        if re.match(r"^\s*\|.*\|\s*$", line):
+            table_indices.add(idx)
+        elif idx > 0 and delim_re.match(line) and "|" in prose_lines[idx - 1]:
+            table_indices.add(idx - 1)
+            table_indices.add(idx)
+            k = idx + 1
+            while k < len(prose_lines) and prose_lines[k].strip() and "|" in prose_lines[k]:
+                table_indices.add(k)
+                k += 1
+    table_rows = [prose_lines[idx].strip() for idx in sorted(table_indices)]
     ordered_steps = [line for line in prose_lines if re.match(r"^\s*\d+\.\s+", line)]
     explicit_ids = extract_explicit_ids(prose_no_code)
 
@@ -800,6 +861,34 @@ def run_self_test() -> List[str]:
     if xref_errs:
         errors.append(f"self-test 失败：多节跨引用或行内代码遮蔽误报：{xref_errs!r}")
 
+    # 8b. Double-backslash before inline code, unclosed blockquoted fence, nested links, YAML '' & pipe-less GFM tables
+    bs_spans, _ = extract_and_mask_inline_code("Path C:\\\\`code` here")
+    if bs_spans != ["`code`"]:
+        errors.append(f"self-test 失败：双反斜杠后行内代码提取异常：{bs_spans!r}")
+
+    unclosed_bq = extract_markdown_structures(b"> ```sh\n> echo hi\n\n## Normal Heading\n[ok](https://example.com)\n")
+    if unclosed_bq["headings"] != ["## Normal Heading"] or unclosed_bq["link_targets"] != ["https://example.com"]:
+        errors.append(f"self-test 失败：引用块内未闭合围栏吞掉后续正文：{unclosed_bq!r}")
+
+    nested_links = extract_link_targets(
+        '[![img](https://a.com/a.png)](https://b.com/b.html) [t](https://c.com "a ) b") <ops@example.com>'
+    )
+    if nested_links != [
+        "https://a.com/a.png",
+        "https://b.com/b.html",
+        'https://c.com "a ) b"',
+        "ops@example.com",
+    ]:
+        errors.append(f"self-test 失败：嵌套链接/带括号标题/邮箱自动链接提取异常：{nested_links!r}")
+
+    sq_meta, sq_errs = parse_frontmatter("---\nname: humanizer\ndescription: 'It''s great'\nlicense: MIT\n---\n")
+    if sq_errs or sq_meta.get("description") != "It's great":
+        errors.append(f"self-test 失败：YAML 单引号转义解析异常：{sq_errs!r}, {sq_meta!r}")
+
+    pipeless_tbl = extract_markdown_structures(b"col1 | col2\n--- | ---\na | b\n")["table_rows"]
+    if pipeless_tbl != ["col1 | col2", "--- | ---", "a | b"]:
+        errors.append(f"self-test 失败：无外框 GFM 表格提取异常：{pipeless_tbl!r}")
+
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
     if fixture_path.is_file():
@@ -837,7 +926,13 @@ def main() -> int:
 
     if args.check_markdown:
         orig_p, edit_p = Path(args.check_markdown[0]), Path(args.check_markdown[1])
-        errs = compare_markdown_bytes(orig_p.read_bytes(), edit_p.read_bytes())
+        try:
+            orig_bytes = orig_p.read_bytes()
+            edit_bytes = edit_p.read_bytes()
+            errs = compare_markdown_bytes(orig_bytes, edit_bytes)
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"ERROR: failed to read/decode Markdown file: {exc}", file=sys.stderr)
+            return 1
         if errs:
             print("MARKDOWN STRUCTURE DIFF DETECTED:", file=sys.stderr)
             for e in errs:
