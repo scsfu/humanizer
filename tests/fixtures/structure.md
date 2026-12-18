@@ -74,3 +74,11 @@ link](https://example.com/multiline-link), [paren-angle](<https://example.com/a(
 ## 🚀 快速检查
 
 确认前置条件后继续。
+
+Setext 小节
+-----------
+
+<!-- [TBD: hidden comment placeholder] -->
+
+1) 括号编号步骤一
+2) 括号编号步骤二

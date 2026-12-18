@@ -19,6 +19,17 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 
 > **Scope**: The goal is clear prose that sounds like the author addressing the intended reader. It does **not** detect AI authorship, target AI-detector bypass, or output an "AI score".
 
+## Contents
+
+- [Core Design Principles](#core-design-principles)
+- [Five Modes](#five-modes)
+- [32 Checkpoints (`P1`–`P32`)](#32-checkpoints-p1p32)
+- [Before / After Example](#before--after-example)
+- [Installation](#installation)
+- [Project Preferences (`.shuorenhua.md`)](#project-preferences-shuorenhuamd)
+- [Repository Layout & Validation](#repository-layout--validation)
+- [Credits & License](#credits--license)
+
 ## Core Design Principles
 
 1. **Strict Priority Order**: `Hard constraints (facts / quotes / code / safety) > Explicit user instruction > Writing samples & .shuorenhua.md > 32 checkpoints (P1–P32)`. Pattern matches are clues, never overrides.
@@ -54,7 +65,17 @@ Checkpoints use `P1`–`P32` so they never collide with document sections `§1`�
 | **E. Chat & Draft Leftovers** | `P22`–`P25` | Chatbot residue, knowledge-cutoff disclaimers & speculative filler, first sentence repeating the heading, meta-narration & layout self-reference |
 | **F. Chinese-Specific & Reply Checks** | `P26`–`P32` | Stacked `的` modifiers, verbose `进行 + verb`, passive stacking, empty four-character idioms, generic "as technology develops" openers, cliché closing wishes, and re-explaining what the reader already knows (bilingual) |
 
-Full rules, edge cases, and before/after examples live in [`references/patterns.md`](references/patterns.md).
+<details>
+<summary>Expand full P1–P32 checklist (detailed rules and keep-boundaries in <code>references/patterns.md</code>)</summary>
+
+- **A. Staging Instead of Stating**: `P1` False contrasts｜`P2` One-line closers, empty verdicts & dramatic fragments｜`P3` Faux-deep aphorisms｜`P4` Staged run-ups & `"the part"` stand-ins｜`P5` Arguing with no one & phantom disclaimers
+- **B. Rhythm by Rule**: `P6` Forced triads & paragraph templates｜`P7` Repeated sentence openings｜`P8` Dashes as universal connector (weak standalone signal)｜`P9` Stacked qualifiers (weak standalone signal)｜`P10` Forced compounds & stray hyphens (weak standalone signal)｜`P11` Unnecessary passive voice & missing subjects (weak standalone signal)
+- **C. Inflation & Borrowed Authority**: `P12` Overused AI words (weak standalone signal)｜`P13` Inflated significance & generic reactions｜`P14` Vague association｜`P15` Shallow `-ing` / “彰显了” tails｜`P16` Sales / brochure language｜`P17` Borrowed authority｜`P18` Avoiding simple `is`/`has` & synonym drift
+- **D. Formatting by Rule**: `P19` Decorative bold & pseudo-lists｜`P20` Decorative / clickbait headings & emoji clutter｜`P21` Quotation marks & punctuation consistency (weak standalone signal)
+- **E. Chat & Draft Leftovers**: `P22` Chatbot residue & dialogue wrappers｜`P23` Knowledge-cutoff disclaimers & speculative filler｜`P24` First sentence repeating the heading｜`P25` Meta-narration & layout self-reference (weak standalone signal)
+- **F. Chinese-Specific & Reply Checks**: `P26` Stacked `的` attributives｜`P27` Verbose `进行 + verb`｜`P28` Stacked passive `被`｜`P29` Empty four-character idioms｜`P30` Generic "as technology develops" openers｜`P31` Cliché closing wishes｜`P32` Re-explaining what the reader already knows (bilingual)
+
+</details>
 
 ## Before / After Example
 
@@ -65,6 +86,34 @@ Full rules, edge cases, and before/after examples live in [`references/patterns.
 > Tuesday's deploy took checkout offline for 18 minutes. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
 
 More bilingual examples (technical postmortems, workplace emails, casual rants, note-to-draft, and keep-unchanged counterexamples) are in [`references/examples.md`](references/examples.md).
+
+<details>
+<summary>Expand Grouped Revision List & interactive undo example</summary>
+
+```text
+判断：黑话/AI 模板较多
+不动：翻台率、“先活下来”（引语）
+
+## 改动清单
+
+### 需你拍板（猜的，共 1 处）
+
+1. 【猜的】
+原文：把用户心智焊死在平台上
+改为：让用户牢牢记住这个平台
+理由：“心智”选了“记住”这种读法，也可能指使用习惯
+
+### 已稳妥处理（等义 / 删除 / 校对，共 1 处）
+
+2. 【等义】
+原文：打通数据的任督二脉
+改为：连通各处的数据
+理由：比喻，上下文只能指数据连通
+
+回复“只留稳妥的”可一键撤回全部“猜的”并定稿；也可回复“撤销 1、2”“猜的只保留第 1 条”“只接受第 1、2 条”“全部撤销”“全收”“再过一遍”。
+```
+
+</details>
 
 ## Installation
 
@@ -87,7 +136,7 @@ git clone https://github.com/scsfu/humanizer.git .claude/skills/humanizer
 - **Keep structure**: `"Remove AI tone without deleting or merging sentences (bounded): [paste text]"`
 - **Review only**: `"Review only without rewriting: docs/guide.md"`
 - **Draft from notes**: `"Draft release notes from these bullet points without inventing facts: [paste notes]"`
-- **Grouped revision list**: `"Give me a grouped revision list and replace jargon: [paste text]"` (then reply with per-item undo/keep commands such as `只留稳妥的`, `撤销 1`, or `全收`)
+- **Grouped revision list**: `"Give me a grouped revision list and replace jargon: [paste text]"` (then reply with per-item undo/keep commands in Chinese—`只留稳妥的`, `撤销 1`, `全收`—or natural English equivalents like `"keep safe edits only"`, `"undo 1"`, or `"accept all"`)
 - **Plain / De-hype**: `"Tone down the marketing hype while keeping numbers, rankings, and guarantees: [paste text]"`
 
 ## Project Preferences (`.shuorenhua.md`)
@@ -98,6 +147,8 @@ Copy [`.shuorenhua.example.md`](.shuorenhua.example.md) to `.shuorenhua.md` in y
 - `## 语感样本` (*Voice Samples*) — 2–3 short passages representing your tone (used strictly for rhythm and register, never for facts).
 
 ## Repository Layout & Validation
+
+Built for progressive on-demand loading: short routine edits read only `SKILL.md`, while edge cases and Grouped Revision List sessions load the matching files under `references/` only when needed.
 
 ```text
 humanizer/
@@ -110,7 +161,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # Zero-dependency validator (P1–P32 parity, refs, leaks, 11 Markdown guards)
 ├── tests/
-│   ├── cases.md                   # 44 behavioral regression cases (Chinese spec, bilingual inputs)
+│   ├── cases.md                   # 48 behavioral regression cases (Chinese spec, bilingual inputs)
 │   └── fixtures/
 │       └── structure.md           # Multi-element Markdown preservation fixture
 ├── .github/

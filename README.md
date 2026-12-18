@@ -181,7 +181,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # 零依赖静态校验脚本（检查编号对称、引用、泄漏与 11 类 Markdown 结构）
 ├── tests/
-│   ├── cases.md                   # 44 条双语高风险边界行为回归用例
+│   ├── cases.md                   # 48 条双语高风险边界行为回归用例
 │   └── fixtures/
 │       └── structure.md           # 复合 Markdown 结构保真测试夹具
 ├── .github/

@@ -475,7 +475,7 @@ def check_cases_and_readme_parity() -> Tuple[int, List[str]]:
     return len(case_nums), errors
 
 
-def check_optional_repo_docs(case_count: int) -> List[str]:
+def check_optional_repo_docs(case_count: int, example_count: int = 0) -> List[str]:
     errors: List[str] = []
 
     example_path = ROOT / ".shuorenhua.example.md"
@@ -528,6 +528,35 @@ def check_optional_repo_docs(case_count: int) -> List[str]:
                             f"{readme_name} 声明 tests/cases.md 为 {m_cnt.group(1)} 条用例，实际为 {case_count} 条"
                         )
 
+        if example_count > 0:
+            for line in txt.splitlines():
+                if "examples.md" in line:
+                    m_ex = re.search(r"#\s*(\d+)\s*(?:类|个|calibrated\b|scenarios?\b)", line)
+                    if m_ex and int(m_ex.group(1)) != example_count:
+                        errors.append(
+                            f"{readme_name} 声明 references/examples.md 为 {m_ex.group(1)} 类场景，实际为 {example_count} 类"
+                        )
+
+        # Verify weak-alone signal parity inside any P1-P32 <details> summary block
+        details_m = re.search(
+            r"<details>.*?P1[–-]P32.*?</details>",
+            txt,
+            flags=re.DOTALL,
+        )
+        if details_m:
+            details_block = details_m.group(0)
+            readme_weak = {
+                int(n)
+                for n in re.findall(
+                    r"`P(\d+)`[^｜|\n]*?(?:（弱单独信号）|\(weak standalone signal\))",
+                    details_block,
+                )
+            }
+            if readme_weak != EXPECTED_WEAK_SIGNALS:
+                errors.append(
+                    f"{readme_name} 折叠清单中的弱单独信号集合不一致：期望 {sorted(EXPECTED_WEAK_SIGNALS)}，实际 {sorted(readme_weak)}"
+                )
+
     return errors
 
 
@@ -557,9 +586,10 @@ def validate_repo() -> List[str]:
     errors.extend(fm_errors)
     errors.extend(check_patterns_and_weak_signals(files_map["SKILL.md"], files_map["references/patterns.md"]))
     xref_files = dict(files_map)
-    cases_p = ROOT / "tests/cases.md"
-    if cases_p.is_file():
-        xref_files["tests/cases.md"] = cases_p.read_text(encoding="utf-8")
+    for extra_xref in ("tests/cases.md", "README.md", "README.en.md", ".shuorenhua.example.md"):
+        extra_xp = ROOT / extra_xref
+        if extra_xp.is_file():
+            xref_files[extra_xref] = extra_xp.read_text(encoding="utf-8")
     errors.extend(check_cross_refs_and_paths(xref_files))
     leak_files = dict(files_map)
     for extra_rel in ("tests/cases.md", "tests/fixtures/structure.md", ".shuorenhua.example.md"):
@@ -570,7 +600,8 @@ def validate_repo() -> List[str]:
     errors.extend(check_tone_down_parity(files_map["SKILL.md"], files_map["references/revision-mode.md"]))
     case_count, case_errors = check_cases_and_readme_parity()
     errors.extend(case_errors)
-    errors.extend(check_optional_repo_docs(case_count))
+    example_count = len(re.findall(r"^##\s+\d+\.", files_map["references/examples.md"], flags=re.MULTILINE))
+    errors.extend(check_optional_repo_docs(case_count, example_count))
     return errors
 
 
@@ -814,6 +845,7 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
         line_endings = "LF"
 
     trailing_newline = raw_bytes.endswith(b"\n")
+    utf8_bom = raw_bytes.startswith(b"\xef\xbb\xbf")
     text = raw_bytes.decode("utf-8")
 
     frontmatter = extract_frontmatter_block(text)
@@ -829,44 +861,107 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     prose_no_code_lines = prose_no_code.splitlines() if prose_no_code else []
 
     bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
+    bq_prefixes = [
+        (m.group(0).count(">") if (m := bq_prefix_re.match(ln)) else 0)
+        for ln in prose_no_code_lines
+    ]
     unquoted_lines = [bq_prefix_re.sub("", ln) for ln in prose_no_code_lines]
 
-    headings = [
-        prose_lines[idx]
-        for idx, uline in enumerate(unquoted_lines)
-        if re.match(r"^ {0,3}#{1,6}\s+", uline)
-    ]
-    link_targets = extract_link_targets(prose_no_code)
-    placeholders = re.findall(
-        r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补(?:[：:][^\]\n]+)?\]",
-        prose_no_code,
-        flags=re.IGNORECASE,
-    )
-
-    # Detect both standard pipe-bordered rows and GFM pipe-less tables (including inside blockquotes)
+    # Detect GFM pipe tables (single-column pipe-bordered or multi-column with/without outer pipes)
     table_indices: Set[int] = set()
-    delim_re = re.compile(r"^\s*\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?\s*$")
+    delim_re = re.compile(
+        r"^\s*(?:\|\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)*\s*\||\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?)\s*$"
+    )
     for idx, uline in enumerate(unquoted_lines):
-        if re.match(r"^\s*\|.*\|\s*$", uline):
-            table_indices.add(idx)
-        elif idx > 0 and delim_re.match(uline) and "|" in unquoted_lines[idx - 1]:
+        if (
+            idx > 0
+            and bq_prefixes[idx] == bq_prefixes[idx - 1]
+            and delim_re.match(uline)
+            and "|" in unquoted_lines[idx - 1]
+        ):
             table_indices.add(idx - 1)
             table_indices.add(idx)
             k = idx + 1
-            while k < len(unquoted_lines) and unquoted_lines[k].strip() and "|" in unquoted_lines[k]:
+            while (
+                k < len(unquoted_lines)
+                and bq_prefixes[k] == bq_prefixes[idx]
+                and unquoted_lines[k].strip()
+                and "|" in unquoted_lines[k]
+            ):
                 table_indices.add(k)
                 k += 1
     table_rows = [prose_lines[idx].strip() for idx in sorted(table_indices)]
-    ordered_steps = [
-        prose_lines[idx]
-        for idx, uline in enumerate(unquoted_lines)
-        if re.match(r"^\s*\d+\.\s+", uline)
-    ]
+
+    # Extract ATX headings and CommonMark Setext headings in document order
+    setext_underline_re = re.compile(r"^ {0,3}(?:=+|-+)\s*$")
+    non_setext_prev_re = re.compile(r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|(?:=+|-+)\s*$)")
+    heading_entries: List[Tuple[int, str]] = []
+    setext_underline_indices: Set[int] = set()
+    for idx, uline in enumerate(unquoted_lines):
+        if re.match(r"^ {0,3}#{1,6}\s+", uline):
+            heading_entries.append((idx, prose_lines[idx]))
+        elif (
+            idx > 0
+            and idx not in table_indices
+            and (idx - 1) not in table_indices
+            and bq_prefixes[idx] == bq_prefixes[idx - 1]
+            and setext_underline_re.match(uline)
+            and unquoted_lines[idx - 1].strip()
+            and not non_setext_prev_re.match(unquoted_lines[idx - 1])
+        ):
+            heading_entries.append((idx - 1, f"{prose_lines[idx - 1]}\n{prose_lines[idx]}"))
+            setext_underline_indices.add(idx)
+    headings = [text_val for _, text_val in sorted(heading_entries, key=lambda pair: pair[0])]
+
+    link_targets = extract_link_targets(prose_no_code)
+    prose_no_code_no_comments = re.sub(
+        r"<!--.*?-->",
+        lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)),
+        prose_no_code,
+        flags=re.DOTALL,
+    )
+    placeholders = re.findall(
+        r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补(?:[：:][^\]\n]+)?\]",
+        prose_no_code_no_comments,
+        flags=re.IGNORECASE,
+    )
+
+    # Extract ordered list steps per CommonMark (supports `1.` and `1)`; avoids wrapped prose like `2025. We...`)
+    ordered_steps: List[str] = []
+    ordered_step_re = re.compile(r"^(\s*)(\d+)([.)])\s+")
+    in_ordered_list = False
+    for idx, uline in enumerate(unquoted_lines):
+        if idx > 0 and bq_prefixes[idx] != bq_prefixes[idx - 1]:
+            in_ordered_list = False
+        if not uline.strip():
+            in_ordered_list = False
+            continue
+        m_step = ordered_step_re.match(uline)
+        if m_step:
+            step_num = int(m_step.group(2))
+            prev_allows_list = (
+                idx == 0
+                or bq_prefixes[idx] != bq_prefixes[idx - 1]
+                or not unquoted_lines[idx - 1].strip()
+                or (idx - 1) in setext_underline_indices
+                or bool(re.match(r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+)", unquoted_lines[idx - 1]))
+            )
+            if step_num == 1 or prev_allows_list or in_ordered_list:
+                ordered_steps.append(prose_lines[idx])
+                in_ordered_list = True
+            else:
+                in_ordered_list = False
+        elif in_ordered_list and re.match(r"^\s+\S", uline):
+            continue
+        else:
+            in_ordered_list = False
+
     explicit_ids = extract_explicit_ids(prose_no_code)
 
     return {
         "line_endings": line_endings,
         "trailing_newline": trailing_newline,
+        "utf8_bom": utf8_bom,
         "frontmatter": frontmatter,
         "fenced_code": fenced_code,
         "headings": headings,
@@ -1188,6 +1283,33 @@ def run_self_test() -> List[str]:
     })
     if cross_target_errs:
         errors.append(f"self-test 失败：行内代码内目标文件名未正确隔离：{cross_target_errs!r}")
+
+    # 8j. Wrapped year prose vs CommonMark ordered steps (`1)`), Setext headings, BOM without frontmatter,
+    # HTML-commented placeholders, and standalone pipe-bordered line vs single-column pipe table
+    wrap_steps = extract_markdown_structures(
+        b"In year\n2025. We shipped.\n\n1) First\n   continuation\n2) Second\n"
+    )["ordered_steps"]
+    if wrap_steps != ["1) First", "2) Second"]:
+        errors.append(f"self-test 失败：折行年份误判为有序步骤或 `1)` 漏检：{wrap_steps!r}")
+
+    setext_orig = b"Main Title\n==========\n\nSub Heading\n-----------\n\n---\nBody\n"
+    setext_struct = extract_markdown_structures(setext_orig)
+    if setext_struct["headings"] != ["Main Title\n==========", "Sub Heading\n-----------"]:
+        errors.append(f"self-test 失败：Setext 标题提取异常或分隔线误判：{setext_struct['headings']!r}")
+    if not any(d.startswith("headings ") for d in compare_markdown_bytes(setext_orig, setext_orig.replace(b"Sub Heading", b"Changed Sub"))):
+        errors.append("self-test 失败：未捕获 Setext 标题变更")
+
+    bom_diffs = compare_markdown_bytes("\ufeff# Top\n".encode("utf-8"), b"# Top\n")
+    if not any(d.startswith("utf8_bom ") for d in bom_diffs):
+        errors.append(f"self-test 失败：无 frontmatter 的 UTF-8 BOM 丢失未被捕获：{bom_diffs!r}")
+
+    comment_ph = extract_markdown_structures("<!-- [TBD] [待补：隐藏] -->\nVisible: [TBD]\n".encode("utf-8"))["placeholders"]
+    if comment_ph != ["[TBD]"]:
+        errors.append(f"self-test 失败：HTML 注释内占位符未被忽略：{comment_ph!r}")
+
+    pipe_prose = extract_markdown_structures(b"| not a table |\n\n| col |\n| --- |\n| val |\n")["table_rows"]
+    if pipe_prose != ["| col |", "| --- |", "| val |"]:
+        errors.append(f"self-test 失败：独立竖线行误判或单列表格漏检：{pipe_prose!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
