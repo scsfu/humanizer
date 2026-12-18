@@ -5,8 +5,9 @@ version: 2.1.0
 # Release Guide
 
 <a id="overview"></a>
+<div data-id="non-anchor"></div>
 
-这不仅是一次简单的升级，更是通往高效运维的全新入口。请在修改 `config.yaml` 中的 `retry_limit` 与 ``foo ` bar`` 前先查阅[迁移文档](https://example.com/migrate#v2)及[格式参考](https://en.wikipedia.org/wiki/Markdown_(markup))。
+这不仅是一次简单的升级，更是通往高效运维的全新入口。保留字面 \` 反引号，并在修改 `config.yaml` 中的 `retry_limit` 与 ``foo ` bar`` 前先查阅[迁移文档](https://example.com/migrate#v2)及[格式参考](https://en.wikipedia.org/wiki/Markdown_(markup))。
 
 当前适用区域为 {{region}}，变更单号为 [TBD]，大文件导出上限为 [待补：新超时秒数]。
 
@@ -26,12 +27,16 @@ nested fence sample
 ```
 ````
 
+> ```sh
+> echo "quoted fence sample"
+> ```
+
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `retry_limit` | 3 | 最大重试次数 |
 | `timeout_ms` | 400 | 单次请求超时 |
 
-## 升级步骤 {#upgrade-steps}
+## 升级步骤 {#upgrade.steps}
 
 1. 备份当前 `config.yaml` 并确认磁盘剩余空间大于 200 GB。
 2. 执行 `./deploy.sh --region {{region}} --dry-run` 验证配置。
