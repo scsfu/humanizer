@@ -226,6 +226,8 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 in_fence = True
                 bq_re, fence_char, fence_len = opened
                 buf = [line]
+                if prose_lines and prose_lines[-1] != "":
+                    prose_lines.append("")
                 stripped_lines.append("")
             else:
                 prose_lines.append(line)
@@ -360,10 +362,10 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
             if int(num_str) not in top_set:
                 errors.append(f"{src} 引用了不存在的章节：{target} §{num_str}")
 
-    # Supports `SKILL.md §1`, `SKILL.md §1–§2`, `SKILL.md §1, §2`, `SKILL.md §1 与 §2`
+    # Supports `SKILL.md §1`, `SKILL.md §1–§2`, `SKILL.md §7–8`, `SKILL.md §1, §2`, `SKILL.md §1 与/或/至/到 §2`
     cross_re = re.compile(
         r"`?(SKILL\.md|references/[a-zA-Z0-9._-]+\.md)`?\s*"
-        r"(§\d+(?:\.\d+)?(?:\s*(?:[–-]|[,，、/]|(?:与|和|至|到|and))\s*§\d+(?:\.\d+)?)*)"
+        r"(§\d+(?:\.\d+)?(?:\s*(?:[–~～-]|[,，、/]|(?:与|和|至|到|或|及|and|or))\s*§?\d+(?:\.\d+)?)*)"
     )
 
     for rel, txt in files_map.items():
@@ -373,17 +375,22 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
             if not (ROOT / ref_path).is_file():
                 errors.append(f"{rel} 引用了不存在的参考文件：{ref_path}")
 
-        # Check cross-file refs first (file names may be wrapped in backticks like `SKILL.md` §1.2)
-        masked = list(cleaned)
+        # Precompute inline-code mask so refs fully inside backticks (e.g. `` `SKILL.md §99` ``) are skipped,
+        # while refs like `` `SKILL.md` §1.2 `` (where `§1.2` is outside code) are still checked.
+        _, cleaned_no_code = extract_and_mask_inline_code(cleaned)
+        masked = list(cleaned_no_code)
         for m in cross_re.finditer(cleaned):
+            if cleaned_no_code[m.start(2)] != "§":
+                continue
             target, sec_expr = m.group(1), m.group(2)
-            for num_str in re.findall(r"§(\d+(?:\.\d+)?)", sec_expr):
+            for num_str in re.findall(r"(\d+(?:\.\d+)?)", sec_expr):
                 verify_sec(rel, target, num_str)
-            for idx in range(m.start(), m.end()):
-                masked[idx] = " "
+            for idx in range(m.start(2), m.end(2)):
+                if masked[idx] != "\n":
+                    masked[idx] = " "
 
-        # Mask inline code spans before checking intra-file `§N` references
-        _, remaining_no_code = extract_and_mask_inline_code("".join(masked))
+        # Check remaining intra-file `§N` references outside inline code
+        remaining_no_code = "".join(masked)
         for m in re.finditer(r"§(\d+(?:\.\d+)?)", remaining_no_code):
             verify_sec(rel, rel, m.group(1))
 
@@ -672,7 +679,7 @@ def _extract_inline_links(text: str) -> Tuple[List[str], str]:
                             in_quote = None
                         p += 1
                         continue
-                    if text[p] == "<" and depth == 1:
+                    if text[p] == "<" and depth == 1 and not text[found_close + 2 : p].strip():
                         in_angle = True
                     elif text[p] in ('"', "'"):
                         in_quote = text[p]
@@ -704,7 +711,7 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
     # Reference link definitions: [label]: https://... or [label]: <https://...> "optional title"
     ref_targets: List[str] = []
     ref_re = re.compile(
-        r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
+        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
         flags=re.MULTILINE,
     )
     rem_chars = list(remaining)
@@ -733,7 +740,7 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
     cleaned = re.sub(r"<!--.*?-->", "", prose_no_code, flags=re.DOTALL)
     tag_re = re.compile(r"<[a-zA-Z][a-zA-Z0-9:-]*(\s+(?:\"[^\"]*\"|'[^']*'|[^>'\"])*)?>")
     attr_re = re.compile(
-        r"(?<![a-zA-Z0-9_-])([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`]+))"
+        r"(?<![a-zA-Z0-9_-])([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`/]+))"
     )
     for tag_m in tag_re.finditer(cleaned):
         attr_str = tag_m.group(1) or ""
@@ -743,7 +750,8 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
                 if val:
                     ids.append(val)
 
-    for m in re.finditer(r"\{#([a-zA-Z0-9_.:-]+)\}", cleaned):
+    _, cleaned_no_links = _extract_inline_links(cleaned)
+    for m in re.finditer(r"\{#([a-zA-Z0-9_.:-]+)\}", cleaned_no_links):
         ids.append(m.group(1))
 
     return ids
@@ -763,7 +771,10 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     text = raw_bytes.decode("utf-8")
 
     frontmatter = extract_frontmatter_block(text)
-    body = text[len(frontmatter) :] if frontmatter else text
+    if frontmatter:
+        body = text[len(frontmatter) :]
+    else:
+        body = text[1:] if text.startswith("\ufeff") else text
 
     fenced_code, prose_lines, _ = _split_fenced_lines(body)
 
@@ -1024,6 +1035,32 @@ def run_self_test() -> List[str]:
     if range_errs:
         errors.append(f"self-test 失败：跨文件引用连接词 `至` 误报：{range_errs!r}")
 
+    # 8e. Cross-fence isolation, BOM without frontmatter, self-closing id, {#id} in URL, blockquoted ref, `<` in URL, and cross-ref ranges/conjunctions/inline-code
+    cross_fence = extract_markdown_structures(b"Literal ` in para 1.\n```bash\necho hi\n```\nLiteral ` in para 2.\n")
+    if cross_fence["inline_code"]:
+        errors.append(f"self-test 失败：跨围栏孤立反引号误配对：{cross_fence['inline_code']!r}")
+
+    bom_no_fm = extract_markdown_structures("\ufeff# Top Heading\n".encode("utf-8"))
+    if bom_no_fm["headings"] != ["# Top Heading"]:
+        errors.append(f"self-test 失败：无 frontmatter 的 UTF-8 BOM 文件漏检标题：{bom_no_fm['headings']!r}")
+
+    sc_ids = extract_explicit_ids('<a id=foo/> See [link](https://example.com/{#not-an-id}).')
+    if sc_ids != ["foo"]:
+        errors.append(f"self-test 失败：自闭合标签 id 或链接内 {{#id}} 提取异常：{sc_ids!r}")
+
+    bq_and_lt = extract_link_targets("> [bq]: https://example.com/bq\n[x](https://example.com?a=1<2)\n")
+    if bq_and_lt != ["https://example.com?a=1<2", "[bq]: https://example.com/bq"]:
+        errors.append(f"self-test 失败：引用块参考链接或含裸 < 的 URL 解析异常：{bq_and_lt!r}")
+
+    range_bad = check_cross_refs_and_paths({
+        "SKILL.md": "## 1. A\n## 2. B\n",
+        "references/editing-guide.md": "## 1. X\n## 8. Eight\nSee SKILL.md §1–99 and SKILL.md §1 或 §8 and `SKILL.md §99`.\n",
+    })
+    if not any("§99" in e and "SKILL.md" in e for e in range_bad) or not any("§8" in e and "SKILL.md" in e for e in range_bad):
+        errors.append(f"self-test 失败：省略 § 范围或 `或` 连接词漏检：{range_bad!r}")
+    if len(range_bad) != 2:
+        errors.append(f"self-test 失败：行内代码内跨文件引用误报或错误数不符：{range_bad!r}")
+
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
     if fixture_path.is_file():
@@ -1040,8 +1077,9 @@ def run_self_test() -> List[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate scsfu/humanizer skill & Markdown structure.")
-    parser.add_argument("--self-test", action="store_true", help="Run built-in structure check self-tests.")
-    parser.add_argument(
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--self-test", action="store_true", help="Run built-in structure check self-tests.")
+    mode_group.add_argument(
         "--check-markdown",
         nargs=2,
         metavar=("ORIGINAL", "EDITED"),
