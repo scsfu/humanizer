@@ -23,7 +23,7 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 
 1. **Strict Priority Order**: `Hard constraints (facts / quotes / code / safety) > Explicit user instruction > Writing samples & .shuorenhua.md > 32 checkpoints (P1–P32)`. Pattern matches are clues, never overrides.
 2. **Zero Fabrication by Default**: Never add numbers, dates, names, sources, or anecdotes missing from the input. Preserve negation scope, conditions, tense, completion status, and the author's judgment strength.
-3. **Structure & Code Protection**: Code/config/log/command fences (```` ``` ````, ````` ```` `````, and `~~~`), inline code, paths, URLs, YAML frontmatter, table cells, ordered steps, explicit IDs, direct quotes, and local Markdown headings/anchors stay intact by default.
+3. **Structure & Code Protection**: Code/config/log/command fences (```` ``` ````, ````` ```` `````, and `~~~`), inline code, paths, URLs, YAML frontmatter, table rows, ordered steps, explicit IDs, direct quotes, and local or TOC-anchored Markdown headings/anchors stay intact by default.
 4. **Anti-Over-Editing Guardrails**: Every edit goes through a read-aloud check and a two-way fact check to prevent common rewriting artifacts—choppy fake-casual fragments, forced filler phrases, newly invented closing morals, or imagined reader reactions.
 
 ## Five Modes
@@ -110,7 +110,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # Zero-dependency validator (P1–P32 parity, refs, leaks, 11 Markdown guards)
 ├── tests/
-│   ├── cases.md                   # 40 bilingual behavioral regression cases
+│   ├── cases.md                   # 40 behavioral regression cases (Chinese spec, bilingual inputs)
 │   └── fixtures/
 │       └── structure.md           # Multi-element Markdown preservation fixture
 ├── .github/

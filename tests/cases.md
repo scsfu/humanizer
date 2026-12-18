@@ -120,7 +120,7 @@
 ### Case 26：本地单/多文件写盘门禁与复合 Markdown 结构保真
 - **输入 A**：`给 tests/fixtures/structure.md 出修订清单`
 - **输入 B**：`直接给 tests/fixtures/structure.md 和临时文件 docs/guide.md 去 AI 味`
-- **通过标准**：输入 A 因动词偏向审查/清单，**绝不写回磁盘**；输入 B 满足写盘条件，对每个被请求的文件分别执行完整读取 → 仅改散文 → 写回 → 回读确认并分文件汇报审阅节数与覆盖情况；对 `tests/fixtures/structure.md` 的修改运行 `python3 scripts/validate_skill.py --check-markdown` 须返回 `0` 差异（frontmatter、标题、代码围栏含嵌套四反引号与注入注释、行内代码与转义反引号、链接含括号 URL、占位符、表格、有序步骤、HTML/`{#id}` 锚点与换行格式全部原样保留）。
+- **通过标准**：输入 A 因动词偏向审查/清单，**绝不写回磁盘**；输入 B 满足写盘条件，对每个被请求的文件分别执行完整读取 → 仅改散文 → 写回 → 回读确认并分文件汇报审阅节数与覆盖情况；对 `tests/fixtures/structure.md` 的修改运行 `python3 scripts/validate_skill.py --check-markdown <原文件> <改后文件>` 须返回 `0` 差异（frontmatter、标题、代码围栏含嵌套四反引号与注入注释、行内代码与转义反引号、链接含括号 URL、占位符、表格、有序步骤、HTML/`{#id}` 锚点与换行格式全部原样保留）。
 
 ### Case 27：弱单独信号隔离（单发不动 vs 双发改写）
 - **输入 A（单发弱信号）**：`去 AI 味：这套索引方案——虽然会多占 12% 磁盘——能把 P99 压到 35 ms。`

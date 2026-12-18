@@ -68,7 +68,7 @@ MAX_SKILL_BYTES = 24_000
 def _strip_yaml_scalar(value: str) -> str:
     """Strip inline comments (outside quotes) and surrounding quotes from a YAML scalar."""
     value = value.strip()
-    if not value:
+    if not value or value.startswith("#"):
         return ""
     if value[0] in ("'", '"'):
         quote = value[0]
@@ -689,7 +689,7 @@ def _extract_inline_links(text: str) -> Tuple[List[str], str]:
                         continue
                     if text[p] == "<" and depth == 1 and not text[found_close + 2 : p].strip():
                         in_angle = True
-                    elif text[p] in ('"', "'"):
+                    elif text[p] in ('"', "'") and p > found_close + 2 and text[p - 1].isspace():
                         in_quote = text[p]
                     elif text[p] == "(":
                         depth += 1
@@ -801,10 +801,13 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     inline_code, prose_no_code = extract_and_mask_inline_code(prose)
     prose_no_code_lines = prose_no_code.splitlines() if prose_no_code else []
 
+    bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
+    unquoted_lines = [bq_prefix_re.sub("", ln) for ln in prose_no_code_lines]
+
     headings = [
         prose_lines[idx]
-        for idx, line in enumerate(prose_no_code_lines)
-        if re.match(r"^ {0,3}#{1,6}\s+", line)
+        for idx, uline in enumerate(unquoted_lines)
+        if re.match(r"^ {0,3}#{1,6}\s+", uline)
     ]
     link_targets = extract_link_targets(prose_no_code)
     placeholders = re.findall(
@@ -815,8 +818,6 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
 
     # Detect both standard pipe-bordered rows and GFM pipe-less tables (including inside blockquotes)
     table_indices: Set[int] = set()
-    bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
-    unquoted_lines = [bq_prefix_re.sub("", ln) for ln in prose_no_code_lines]
     delim_re = re.compile(r"^\s*\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?\s*$")
     for idx, uline in enumerate(unquoted_lines):
         if re.match(r"^\s*\|.*\|\s*$", uline):
@@ -831,8 +832,8 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     table_rows = [prose_lines[idx].strip() for idx in sorted(table_indices)]
     ordered_steps = [
         prose_lines[idx]
-        for idx, line in enumerate(prose_no_code_lines)
-        if re.match(r"^\s*\d+\.\s+", line)
+        for idx, uline in enumerate(unquoted_lines)
+        if re.match(r"^\s*\d+\.\s+", uline)
     ]
     explicit_ids = extract_explicit_ids(prose_no_code)
 
@@ -1110,6 +1111,26 @@ def run_self_test() -> List[str]:
     )
     if len(bq_table_struct["table_rows"]) != 3 or bq_table_struct["placeholders"] != ["[待补]"]:
         errors.append(f"self-test 失败：引用块表格或裸 [待补] 占位符漏检：{bq_table_struct!r}")
+
+    # 8g. Apostrophes in URLs, comment-only YAML scalars, and blockquoted headings/ordered steps
+    apos_links = extract_link_targets(
+        "[O'Reilly](https://en.wikipedia.org/wiki/O'Reilly_Media) and [ok](https://example.com \"it's ok\")"
+    )
+    if apos_links != [
+        "https://en.wikipedia.org/wiki/O'Reilly_Media",
+        'https://example.com "it\'s ok"',
+    ]:
+        errors.append(f"self-test 失败：含撇号 URL 或带引号标题链接解析异常：{apos_links!r}")
+
+    comment_fm_meta, comment_fm_errs = parse_frontmatter(
+        "---\nname: humanizer\ndescription:   # empty comment\nlicense: MIT\n---\n"
+    )
+    if comment_fm_meta.get("description") != "" or not any("缺少非空 description" in e for e in comment_fm_errs):
+        errors.append(f"self-test 失败：纯注释 YAML 标量未归空或未触发非空报错：{comment_fm_meta!r}, {comment_fm_errs!r}")
+
+    bq_head_step = extract_markdown_structures(b"> ## Quoted Heading\n> 1. Quoted Step\n")
+    if bq_head_step["headings"] != ["> ## Quoted Heading"] or bq_head_step["ordered_steps"] != ["> 1. Quoted Step"]:
+        errors.append(f"self-test 失败：引用块标题或有序步骤漏检：{bq_head_step!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
