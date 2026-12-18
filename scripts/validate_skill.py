@@ -262,6 +262,8 @@ def extract_sections(text: str) -> Tuple[Set[int], Set[str]]:
     Subsections are recognized from either `### N.M` headings or top-level ordered list
     items (`^M\\.\\s+`) directly inside `## N.` (excluding items nested under unnumbered `###`).
     """
+    if text.startswith("\ufeff"):
+        text = text[1:]
     cleaned = strip_fenced_blocks(text)
     top_level: Set[int] = set()
     subsections: Set[str] = set()
@@ -269,25 +271,25 @@ def extract_sections(text: str) -> Tuple[Set[int], Set[str]]:
     in_unnumbered_sub = False
 
     for line in cleaned.splitlines():
-        m_top = re.match(r"^##\s+(\d+)\.", line)
+        m_top = re.match(r"^ {0,3}##\s+(\d+)\.", line)
         if m_top:
             current_top = int(m_top.group(1))
             top_level.add(current_top)
             in_unnumbered_sub = False
             continue
 
-        if re.match(r"^##\s+", line):
+        if re.match(r"^ {0,3}##\s+", line):
             current_top = None
             in_unnumbered_sub = False
             continue
 
-        m_sub_heading = re.match(r"^###\s+(\d+\.\d+)\b", line)
+        m_sub_heading = re.match(r"^ {0,3}###\s+(\d+\.\d+)\b", line)
         if m_sub_heading:
             subsections.add(m_sub_heading.group(1))
             in_unnumbered_sub = False
             continue
 
-        if re.match(r"^###\s+", line):
+        if re.match(r"^ {0,3}###\s+", line):
             in_unnumbered_sub = True
             continue
 
@@ -364,32 +366,38 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
 
     # Supports `SKILL.md §1`, `SKILL.md §1–§2`, `SKILL.md §7–8`, `SKILL.md §1, §2`, `SKILL.md §1 与/或/至/到 §2`
     cross_re = re.compile(
-        r"`?(SKILL\.md|references/[a-zA-Z0-9._-]+\.md)`?\s*"
-        r"(§\d+(?:\.\d+)?(?:\s*(?:[–~～-]|[,，、/]|(?:与|和|至|到|或|及|and|or))\s*§?\d+(?:\.\d+)?)*)"
+        r"`?(SKILL\.md|references/[a-zA-Z0-9._-]+\.md|tests/cases\.md)`?\s*"
+        r"(§\d+(?:\.\d+)?(?:`?\s*(?:[–~～-]|[,，、/]|(?:与|和|至|到|或|及|and|or))\s*§?\d+(?:\.\d+)?)*)"
     )
 
+    def _mask_html_comments(s: str) -> str:
+        return re.sub(r"<!--.*?-->", lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)), s, flags=re.DOTALL)
+
     for rel, txt in files_map.items():
-        cleaned = strip_fenced_blocks(txt)
+        cleaned = _mask_html_comments(strip_fenced_blocks(txt))
 
         for ref_path in set(re.findall(r"`?(references/[a-zA-Z0-9._-]+\.md)`?", cleaned)):
             if not (ROOT / ref_path).is_file():
                 errors.append(f"{rel} 引用了不存在的参考文件：{ref_path}")
 
-        # Precompute inline-code mask so refs fully inside backticks (e.g. `` `SKILL.md §99` ``) are skipped,
-        # while refs like `` `SKILL.md` §1.2 `` (where `§1.2` is outside code) are still checked.
+        # Precompute inline-code mask so tokens inside backticks (e.g. `` `SKILL.md §99` ``) are skipped,
+        # while tokens outside backticks (e.g. `` `SKILL.md` §1.2 `` or `` `SKILL.md §1`, §2 ``) are checked against target.
         _, cleaned_no_code = extract_and_mask_inline_code(cleaned)
         masked = list(cleaned_no_code)
         for m in cross_re.finditer(cleaned):
-            if cleaned_no_code[m.start(2)] != "§":
-                continue
             target, sec_expr = m.group(1), m.group(2)
-            for num_str in re.findall(r"(\d+(?:\.\d+)?)", sec_expr):
-                verify_sec(rel, target, num_str)
-            for idx in range(m.start(2), m.end(2)):
-                if masked[idx] != "\n":
-                    masked[idx] = " "
+            base_offset = m.start(2)
+            for num_m in re.finditer(r"(§?)(\d+(?:\.\d+)?)", sec_expr):
+                abs_start = base_offset + num_m.start()
+                abs_end = base_offset + num_m.end()
+                if cleaned_no_code[abs_start:abs_end] != num_m.group(0):
+                    continue
+                verify_sec(rel, target, num_m.group(2))
+                for idx in range(abs_start, abs_end):
+                    if masked[idx] != "\n":
+                        masked[idx] = " "
 
-        # Check remaining intra-file `§N` references outside inline code
+        # Check remaining intra-file `§N` references outside inline code and HTML comments
         remaining_no_code = "".join(masked)
         for m in re.finditer(r"§(\d+(?:\.\d+)?)", remaining_no_code):
             verify_sec(rel, rel, m.group(1))
@@ -434,7 +442,7 @@ def check_cases_and_readme_parity() -> Tuple[int, List[str]]:
     if not cases_path.is_file():
         return 0, errors
 
-    content = cases_path.read_text(encoding="utf-8")
+    content = cases_path.read_text(encoding="utf-8").lstrip("\ufeff")
     case_nums = [int(n) for n in re.findall(r"^###\s+Case\s+(\d+)[：:]", content, flags=re.MULTILINE)]
     expected_seq = list(range(1, len(case_nums) + 1))
     if not case_nums:
@@ -750,7 +758,18 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
                 if val:
                     ids.append(val)
 
-    _, cleaned_no_links = _extract_inline_links(cleaned)
+    cleaned_no_tags = tag_re.sub(" ", cleaned)
+    _, cleaned_no_links = _extract_inline_links(cleaned_no_tags)
+    ref_re = re.compile(
+        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
+        flags=re.MULTILINE,
+    )
+    cleaned_no_links = ref_re.sub(" ", cleaned_no_links)
+    cleaned_no_links = re.sub(
+        r"<(?:(?:https?://|mailto:)[^>\s]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)>",
+        " ",
+        cleaned_no_links,
+    )
     for m in re.finditer(r"\{#([a-zA-Z0-9_.:-]+)\}", cleaned_no_links):
         ids.append(m.group(1))
 
@@ -789,22 +808,24 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     ]
     link_targets = extract_link_targets(prose_no_code)
     placeholders = re.findall(
-        r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补[：:][^\]\n]+\]",
+        r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补(?:[：:][^\]\n]+)?\]",
         prose_no_code,
         flags=re.IGNORECASE,
     )
 
-    # Detect both standard pipe-bordered rows and GFM pipe-less tables using inline-code-masked lines
+    # Detect both standard pipe-bordered rows and GFM pipe-less tables (including inside blockquotes)
     table_indices: Set[int] = set()
+    bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
+    unquoted_lines = [bq_prefix_re.sub("", ln) for ln in prose_no_code_lines]
     delim_re = re.compile(r"^\s*\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?\s*$")
-    for idx, line in enumerate(prose_no_code_lines):
-        if re.match(r"^\s*\|.*\|\s*$", line):
+    for idx, uline in enumerate(unquoted_lines):
+        if re.match(r"^\s*\|.*\|\s*$", uline):
             table_indices.add(idx)
-        elif idx > 0 and delim_re.match(line) and "|" in prose_no_code_lines[idx - 1]:
+        elif idx > 0 and delim_re.match(uline) and "|" in unquoted_lines[idx - 1]:
             table_indices.add(idx - 1)
             table_indices.add(idx)
             k = idx + 1
-            while k < len(prose_no_code_lines) and prose_no_code_lines[k].strip() and "|" in prose_no_code_lines[k]:
+            while k < len(unquoted_lines) and unquoted_lines[k].strip() and "|" in unquoted_lines[k]:
                 table_indices.add(k)
                 k += 1
     table_rows = [prose_lines[idx].strip() for idx in sorted(table_indices)]
@@ -1060,6 +1081,35 @@ def run_self_test() -> List[str]:
         errors.append(f"self-test 失败：省略 § 范围或 `或` 连接词漏检：{range_bad!r}")
     if len(range_bad) != 2:
         errors.append(f"self-test 失败：行内代码内跨文件引用误报或错误数不符：{range_bad!r}")
+
+    # 8f. Explicit ID masking in ref/autolink/HTML attrs, HTML comment & mixed inline-code cross-refs,
+    # BOM/indented headings in extract_sections, blockquoted tables, and bare `[待补]` placeholder
+    masked_ids = extract_explicit_ids(
+        '[ref]: https://example.com/{#not-ref}\n'
+        '<https://example.com/{#not-auto}>\n'
+        '<a title="{#not-attr}" id="real-html"></a>\n'
+        '## Heading {#real-md}\n'
+    )
+    if masked_ids != ["real-html", "real-md"]:
+        errors.append(f"self-test 失败：参考链接/自动链接/HTML 属性内 {{#id}} 误提取：{masked_ids!r}")
+
+    mixed_xref_errs = check_cross_refs_and_paths({
+        "SKILL.md": "## 1. A\n## 2. B\n",
+        "references/editing-guide.md": "## 1. X\n<!-- §99 -->\nSee `SKILL.md §1`, §88 and tests/cases.md §1.\n",
+        "tests/cases.md": "## 1. Cases\n",
+    })
+    if len(mixed_xref_errs) != 1 or not ("SKILL.md §88" in mixed_xref_errs[0]):
+        errors.append(f"self-test 失败：HTML 注释或混合行内代码跨文件引用校验异常：{mixed_xref_errs!r}")
+
+    bom_top, bom_sub = extract_sections("\ufeff  ## 1. First\n   ### 1.1 Sub\n")
+    if bom_top != {1} or bom_sub != {"1.1"}:
+        errors.append(f"self-test 失败：extract_sections BOM 或缩进标题解析异常：{(bom_top, bom_sub)!r}")
+
+    bq_table_struct = extract_markdown_structures(
+        "> | 列1 | 列2 |\n> | --- | --- |\n> | a | b |\n状态：[待补]\n".encode("utf-8")
+    )
+    if len(bq_table_struct["table_rows"]) != 3 or bq_table_struct["placeholders"] != ["[待补]"]:
+        errors.append(f"self-test 失败：引用块表格或裸 [待补] 占位符漏检：{bq_table_struct!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"

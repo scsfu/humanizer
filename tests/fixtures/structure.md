@@ -59,3 +59,7 @@ See [multiline
 link](https://example.com/multiline-link), [paren-angle](<https://example.com/a(b>), and [query-lt](https://example.com?a=1<2).
 
 > [bq-ref]: https://example.com/bq-ref
+
+> | 阶段 | 状态 |
+> | --- | --- |
+> | 灰度 | [待补] |

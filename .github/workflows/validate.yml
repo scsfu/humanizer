@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,6 +16,7 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -32,11 +34,12 @@ jobs:
 
       - name: Run Markdown CLI smoke check (positive & negative)
         run: |
+          TMP_DIR="${RUNNER_TEMP:-/tmp}"
           python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md tests/fixtures/structure.md
-          python3 -c "from pathlib import Path; p = Path('tests/fixtures/structure.md'); Path('/tmp/prose_edited.md').write_text(p.read_text(encoding='utf-8').replace('这不仅是一次简单的升级，更是通往高效运维的全新入口。', '这次升级简化了运维配置。'), encoding='utf-8')"
-          python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md /tmp/prose_edited.md
-          python3 -c "from pathlib import Path; p = Path('tests/fixtures/structure.md'); Path('/tmp/mutated.md').write_text(p.read_text(encoding='utf-8').replace('retry_limit: 3', 'retry_limit: 9'), encoding='utf-8')"
-          if python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md /tmp/mutated.md; then
+          python3 -c "import os; from pathlib import Path; p = Path('tests/fixtures/structure.md'); Path(os.environ.get('RUNNER_TEMP', '/tmp'), 'prose_edited.md').write_text(p.read_text(encoding='utf-8').replace('这不仅是一次简单的升级，更是通往高效运维的全新入口。', '这次升级简化了运维配置。'), encoding='utf-8')"
+          python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md "$TMP_DIR/prose_edited.md"
+          python3 -c "import os; from pathlib import Path; p = Path('tests/fixtures/structure.md'); Path(os.environ.get('RUNNER_TEMP', '/tmp'), 'mutated.md').write_text(p.read_text(encoding='utf-8').replace('retry_limit: 3', 'retry_limit: 9'), encoding='utf-8')"
+          if python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md "$TMP_DIR/mutated.md"; then
             echo 'Expected --check-markdown to fail on mutated fenced code' >&2
             exit 1
           fi
