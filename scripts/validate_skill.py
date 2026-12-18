@@ -380,10 +380,18 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
         # `` `example: references/missing.md` ``) are skipped, while bare paths and standalone
         # backticked reference paths (e.g. `` `references/patterns.md` ``) are still validated.
         code_spans, cleaned_no_code = extract_and_mask_inline_code(cleaned)
-        ref_paths = set(re.findall(r"(?<![/\w.-])(references/[a-zA-Z0-9._-]+\.md)", cleaned_no_code))
+        ref_paths = set(
+            re.findall(
+                r"(?<![/\w.-])(references/[a-zA-Z0-9._-]+\.md|scripts/[a-zA-Z0-9._-]+\.py|tests/[a-zA-Z0-9._/-]+\.md)",
+                cleaned_no_code,
+            )
+        )
         for span in code_spans:
             inner = span.strip("`").strip()
-            if re.fullmatch(r"references/[a-zA-Z0-9._-]+\.md", inner):
+            if re.fullmatch(
+                r"references/[a-zA-Z0-9._-]+\.md|scripts/[a-zA-Z0-9._-]+\.py|tests/[a-zA-Z0-9._/-]+\.md",
+                inner,
+            ):
                 ref_paths.add(inner)
         for ref_path in sorted(ref_paths):
             if not (ROOT / ref_path).is_file():
@@ -545,6 +553,11 @@ def check_optional_repo_docs(case_count: int, example_count: int = 0) -> List[st
         )
         if details_m:
             details_block = details_m.group(0)
+            readme_patterns = {int(n) for n in re.findall(r"`P(\d+)`", details_block)}
+            if readme_patterns != set(range(1, 33)):
+                errors.append(
+                    f"{readme_name} 折叠清单中的检查点编号不完整或有误：期望 1..32，实际 {sorted(readme_patterns)}"
+                )
             readme_weak = {
                 int(n)
                 for n in re.findall(
@@ -894,7 +907,9 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
 
     # Extract ATX headings and CommonMark Setext headings in document order
     setext_underline_re = re.compile(r"^ {0,3}(?:=+|-+)\s*$")
-    non_setext_prev_re = re.compile(r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|(?:=+|-+)\s*$)")
+    non_setext_prev_re = re.compile(
+        r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|(?:=+|-+)\s*$|\[(?:\\.|[^\\\]\n])+\]:)"
+    )
     heading_entries: List[Tuple[int, str]] = []
     setext_underline_indices: Set[int] = set()
     for idx, uline in enumerate(unquoted_lines):
@@ -913,13 +928,13 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             setext_underline_indices.add(idx)
     headings = [text_val for _, text_val in sorted(heading_entries, key=lambda pair: pair[0])]
 
-    link_targets = extract_link_targets(prose_no_code)
     prose_no_code_no_comments = re.sub(
         r"<!--.*?-->",
         lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)),
         prose_no_code,
         flags=re.DOTALL,
     )
+    link_targets = extract_link_targets(prose_no_code_no_comments)
     placeholders = re.findall(
         r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补(?:[：:][^\]\n]+)?\]",
         prose_no_code_no_comments,
@@ -1311,10 +1326,39 @@ def run_self_test() -> List[str]:
     if pipe_prose != ["| col |", "| --- |", "| val |"]:
         errors.append(f"self-test 失败：独立竖线行误判或单列表格漏检：{pipe_prose!r}")
 
+    # 8k. HTML-commented links and link reference definitions before `---`
+    comment_link_struct = extract_markdown_structures(
+        b"<!-- [hidden](https://hidden.example.com) <https://hidden-auto.example.com> -->\n"
+        b"[visible](https://visible.example.com)\n"
+        b"[ref]: https://ref.example.com\n"
+        b"---\n"
+    )
+    if comment_link_struct["link_targets"] != ["https://visible.example.com", "[ref]: https://ref.example.com"]:
+        errors.append(f"self-test 失败：HTML 注释内链接未被忽略：{comment_link_struct['link_targets']!r}")
+    if comment_link_struct["headings"]:
+        errors.append(f"self-test 失败：链接参考定义后的 `---` 误判为 Setext 标题：{comment_link_struct['headings']!r}")
+
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
     if fixture_path.is_file():
         fix_bytes = fixture_path.read_bytes()
+        fix_struct = extract_markdown_structures(fix_bytes)
+        non_empty_keys = (
+            "line_endings",
+            "trailing_newline",
+            "frontmatter",
+            "fenced_code",
+            "headings",
+            "inline_code",
+            "link_targets",
+            "placeholders",
+            "table_rows",
+            "ordered_steps",
+            "explicit_ids",
+        )
+        missing_keys = [k for k in non_empty_keys if not fix_struct.get(k)]
+        if missing_keys:
+            errors.append(f"self-test 失败：tests/fixtures/structure.md 缺少受保护结构覆盖：{missing_keys!r}")
         fix_edited = fix_bytes.replace(
             "这不仅是一次简单的升级，更是通往高效运维的全新入口。".encode("utf-8"),
             "这次升级简化了运维配置。".encode("utf-8"),

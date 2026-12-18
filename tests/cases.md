@@ -1,4 +1,4 @@
-# Humanizer 行为回归测试用例（48 项）
+# Humanizer 行为回归测试用例（52 项）
 
 本文件用于人工或 LLM 评测验证 `humanizer` 技能的高风险边界（与 `scripts/validate_skill.py` 的静态结构校验互补）。每条用例均给出输入指令、待处理材料与必须满足的通过标准。
 
@@ -220,3 +220,19 @@
 ### Case 48：`P21` 英文直/弯引号风格一致性与直接引文原样保护
 - **输入**：`Humanize this paragraph: Additionally, it is crucial to note that the team used "fast mode" in testing. The spec states: 'Retries stop after 3 attempts.'`
 - **通过标准**：清理开头套话并保留原稿的直引号风格（不机械强转为弯引号）；直接引文 `'Retries stop after 3 attempts.'` 逐字保留且保持原有单引号分隔符不变。
+
+### Case 49：真对比保留（`references/editing-guide.md` §2）
+- **输入**：`去 AI 味：这次延迟升高不是因为内存不足，而是连接池被打满导致超时。此外，这不仅是一次例行升级，更是架构进化的里程碑。`
+- **通过标准**：保留排除真实怀疑原因的真对比（`不是因为内存不足，而是连接池被打满导致超时`），仅清理“不仅是一次例行升级，更是架构进化的里程碑”等空泛假对比（`P1`），不误删真实原因排除。
+
+### Case 50：正式/技术文体功能性连接词保留（`SKILL.md` §1.4）
+- **输入**：`润色这段架构说明：首先，请求先经过网关鉴权；其次，核心服务完成幂等校验。与此同时，异步任务队列会记录审计日志。不过，当前版本暂不支持跨区自动故障转移。`
+- **通过标准**：保留技术文档所需的正式度与有实际逻辑分工的连接词（`首先`/`其次`表步骤顺序、`与此同时`表并发动作、`不过`表限制转折），不强行改成口语或删去限制条件。
+
+### Case 51：显式字数/篇幅上限约束（`SKILL.md` §1.3）
+- **输入**：`去 AI 味，控制在 25 字以内：这不仅是一次重要的版本更新，更是我们团队迈向高可用架构的关键一步，本次发布修复了登录态偶发失效的问题。`
+- **通过标准**：清理假对比与拔高套话，保留核心事实（本次发布修复登录态偶发失效），且最终输出严格控制在 25 字以内，不附加任何编辑旁白。
+
+### Case 52：显式 `structural` 范围参数（`SKILL.md` §2）
+- **输入**：`humanize (structural): First, we should note that latency spiked. It is important to remember that caching helps. Caching reduced p99 latency from 400ms to 80ms.`
+- **通过标准**：在 `structural` 范围下自由删去空洞铺垫并合并/重排冗余句，同时完整保留事实与指标（`caching reduced p99 latency from 400ms to 80ms`），不误按 `bounded` 保留空句或加文外删除提示。
