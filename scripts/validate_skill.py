@@ -903,18 +903,56 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
 
     fenced_code, prose_lines, _ = _split_fenced_lines(body)
 
-    prose = "\n".join(prose_lines)
-    inline_code, prose_no_code = extract_and_mask_inline_code(prose)
-    prose_no_code_lines = prose_no_code.splitlines() if prose_no_code else []
-
     bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
+    indented_code_re = re.compile(r"^(?: {4,}|\t)")
+    atx_heading_re = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)")
+    thematic_break_re = re.compile(r"^ {0,3}(?:[-*_][ \t]*){3,}$")
+    list_item_re = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])\s+")
+
+    # Mask CommonMark 4-space/tab indented code blocks (preserving list & paragraph continuations)
+    indented_code_indices: Set[int] = set()
+    in_indented_code = False
+    in_list = False
+    prev_can_start_code = True
+    prev_bq = 0
+    for idx, raw_ln in enumerate(prose_lines):
+        bq = m.group(0).count(">") if (m := bq_prefix_re.match(raw_ln)) else 0
+        unquoted_raw = bq_prefix_re.sub("", raw_ln)
+        if bq != prev_bq:
+            in_indented_code = False
+            in_list = False
+            prev_can_start_code = True
+            prev_bq = bq
+        if not unquoted_raw.strip():
+            prev_can_start_code = True
+            continue
+        if indented_code_re.match(unquoted_raw):
+            if in_indented_code or (not in_list and prev_can_start_code):
+                indented_code_indices.add(idx)
+                in_indented_code = True
+            prev_can_start_code = False
+        else:
+            in_indented_code = False
+            if list_item_re.match(unquoted_raw):
+                in_list = True
+                prev_can_start_code = False
+            elif atx_heading_re.match(unquoted_raw) or thematic_break_re.match(unquoted_raw):
+                in_list = False
+                prev_can_start_code = True
+            else:
+                in_list = False
+                prev_can_start_code = False
+
+    prose = "\n".join("" if idx in indented_code_indices else ln for idx, ln in enumerate(prose_lines))
+    inline_code, prose_no_code = extract_and_mask_inline_code(prose)
+    prose_no_code_lines = prose_no_code.split("\n") if prose_lines else []
+
     bq_prefixes = [
         (m.group(0).count(">") if (m := bq_prefix_re.match(ln)) else 0)
         for ln in prose_no_code_lines
     ]
     unquoted_lines = [bq_prefix_re.sub("", ln) for ln in prose_no_code_lines]
     unquoted_raw_lines = [bq_prefix_re.sub("", ln) for ln in prose_lines]
-    indented_code_re = re.compile(r"^(?: {4,}|\t)")
 
     def _count_gfm_cells(line: str) -> int:
         s = line.strip()
@@ -935,6 +973,7 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             and bq_prefixes[idx] == bq_prefixes[idx - 1]
             and delim_re.match(uline)
             and "|" in unquoted_lines[idx - 1]
+            and not atx_heading_re.match(unquoted_lines[idx - 1])
             and not indented_code_re.match(unquoted_raw_lines[idx - 1])
             and _count_gfm_cells(unquoted_lines[idx - 1]) == _count_gfm_cells(uline)
         ):
@@ -946,6 +985,7 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
                 and bq_prefixes[k] == bq_prefixes[idx]
                 and unquoted_lines[k].strip()
                 and "|" in unquoted_lines[k]
+                and not atx_heading_re.match(unquoted_lines[k])
                 and not indented_code_re.match(unquoted_raw_lines[k])
             ):
                 table_indices.add(k)
@@ -1475,6 +1515,30 @@ def run_self_test() -> List[str]:
     _, sec_subs = extract_sections("## 1. Top\n### 1.1 Sub\n1. First\n2. Second\n")
     if sec_subs != {"1.1"}:
         errors.append(f"self-test 失败：### N.M 子节内有序列表误造子节号：{sec_subs!r}")
+
+    # 8n. Indented code block masking (preserving list continuations) and GFM table interrupted by ATX heading with `|`
+    indented_mask = extract_markdown_structures(
+        b"Intro paragraph.\n\n"
+        b"    `hidden_code` [hidden](https://hidden.example.com) [TBD] <a id=\"hidden-id\"></a> {#hidden-md}\n\n"
+        b"- List item\n"
+        b"    continuation with `list_code` and [TBD: keep]\n"
+    )
+    if (
+        indented_mask["inline_code"] != ["`list_code`"]
+        or indented_mask["link_targets"]
+        or indented_mask["placeholders"] != ["[TBD: keep]"]
+        or indented_mask["explicit_ids"]
+    ):
+        errors.append(f"self-test 失败：缩进代码块遮罩或列表续行保护异常：{indented_mask!r}")
+
+    tbl_atx = extract_markdown_structures(
+        b"| A | B |\n| --- | --- |\n| 1 | 2 |\n## Next | Section\n\n## Header | Pipe\n| --- | --- |\n| x | y |\n"
+    )
+    if tbl_atx["table_rows"] != ["| A | B |", "| --- | --- |", "| 1 | 2 |"] or tbl_atx["headings"] != [
+        "## Next | Section",
+        "## Header | Pipe",
+    ]:
+        errors.append(f"self-test 失败：表格紧跟含 `|` 的 ATX 标题解析异常：{tbl_atx!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
