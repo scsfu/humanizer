@@ -391,6 +391,15 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
         masked = list(cleaned_no_code)
         for m in cross_re.finditer(cleaned):
             target, sec_expr = m.group(1), m.group(2)
+            t_start, t_end = m.start(1), m.end(1)
+            target_is_bare = cleaned_no_code[t_start:t_end] == target
+            target_starts_code_span = (
+                t_start > 0
+                and cleaned[t_start - 1] == "`"
+                and cleaned_no_code[t_start - 1 : t_end].strip() == ""
+            )
+            if not (target_is_bare or target_starts_code_span):
+                continue
             base_offset = m.start(2)
             for num_m in re.finditer(r"(§?)(\d+(?:\.\d+)?)", sec_expr):
                 abs_start = base_offset + num_m.start()
@@ -456,7 +465,9 @@ def check_cases_and_readme_parity() -> Tuple[int, List[str]]:
         errors.append(f"tests/cases.md 用例编号不连续：期望 1..{len(case_nums)}，实际 {case_nums}")
 
     m_title = re.search(r"^#\s+.*?（(\d+)\s*项）", content, flags=re.MULTILINE)
-    if m_title and int(m_title.group(1)) != len(case_nums):
+    if not m_title:
+        errors.append("tests/cases.md 首行标题缺少（N 项）用例数声明")
+    elif int(m_title.group(1)) != len(case_nums):
         errors.append(
             f"tests/cases.md 标题声明 {m_title.group(1)} 项，但实际有 {len(case_nums)} 条用例"
         )
@@ -487,13 +498,24 @@ def check_optional_repo_docs(case_count: int) -> List[str]:
         for leak in FORBIDDEN_RUNTIME_LEAKS:
             if leak in txt:
                 errors.append(f"{readme_name} 存在平台运行期标识符泄漏：{leak!r}")
-        cleaned = strip_fenced_blocks(txt)
-        for rel_path in set(
+        cleaned = re.sub(
+            r"<!--.*?-->",
+            lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)),
+            strip_fenced_blocks(txt),
+            flags=re.DOTALL,
+        )
+        code_spans, cleaned_no_code = extract_and_mask_inline_code(cleaned)
+        repo_paths = set(
             re.findall(
                 r"(?<![/\w.-])((?:references|scripts|tests)/[a-zA-Z0-9._/-]+\.(?:md|py|yml))",
-                cleaned,
+                cleaned_no_code,
             )
-        ):
+        )
+        for span in code_spans:
+            inner = span.strip("`").strip()
+            if re.fullmatch(r"(?:references|scripts|tests)/[a-zA-Z0-9._/-]+\.(?:md|py|yml)", inner):
+                repo_paths.add(inner)
+        for rel_path in sorted(repo_paths):
             if not (ROOT / rel_path).is_file():
                 errors.append(f"{readme_name} 引用了不存在的仓库路径：{rel_path}")
 
@@ -1158,6 +1180,14 @@ def run_self_test() -> List[str]:
     crlf_spans, _ = extract_and_mask_inline_code("unclosed `tick\r\n\r\nnext `real`")
     if crlf_spans != ["`real`"]:
         errors.append(f"self-test 失败：CRLF 段落分隔下反引号解析异常：{crlf_spans!r}")
+
+    # 8i. Inline-code target isolation in cross-reference checks
+    cross_target_errs = check_cross_refs_and_paths({
+        "SKILL.md": "## 1. A\n## 2. B\nExample: `foo references/patterns.md` §2.\n",
+        "references/patterns.md": "# Patterns\n## 1. Only\n",
+    })
+    if cross_target_errs:
+        errors.append(f"self-test 失败：行内代码内目标文件名未正确隔离：{cross_target_errs!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"

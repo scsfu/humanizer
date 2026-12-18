@@ -68,3 +68,9 @@ link](https://example.com/multiline-link), [paren-angle](<https://example.com/a(
 
 > ### 引用块小节
 > 1. 引用块步骤
+
+- [🚀 快速检查](#快速检查)
+
+## 🚀 快速检查
+
+确认前置条件后继续。

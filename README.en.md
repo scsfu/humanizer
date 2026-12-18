@@ -34,7 +34,7 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 | **Review Only** | review only / annotate without rewriting | Flags vague claims, missing sources, contradictions, logical leaps, disputed conclusions, and wordiness with concrete fix directions—no full rewrite, no file changes. |
 | **Draft from Notes** | draft from bullet points / minutes / `git diff` | Scales length strictly to source material; reports only observed facts and marks required missing fields as `[待补：...]` (or `[TBD: ...]` / `[TBD]` in English drafts). |
 | **Plain / De-hype** | tone down marketing / write plainly | Opt-in only. Strips empty hype and superlatives while keeping verifiable claims, rankings, guarantees, effect magnitudes, metrics, fact-backed degree, and author arguments/criticism. |
-| **Grouped Revision List** | revision list / annotated edits / replace jargon | Classifies jargon/AI-template density, lists protected `不动：` terms, groups edits into **Needs Approval (`【猜的】`)** and **Safe Edits (`【等义】/【删除】/【校对】`, plus `【降调】` when combined with Plain mode)**, and supports per-item undo. |
+| **Grouped Revision List** | revision list / annotated edits / replace jargon | Classifies jargon/AI-template density, lists protected `不动：` terms, groups edits into **Needs Approval (`【猜的】`)** and **Safe Edits (`【等义】/【删除】/【校对】`, plus `【降调】` when combined with Plain mode)**, (uses **Safe Suggestions / `### 稳妥建议`** without appending the full draft when only a revision list is requested), and supports per-item undo. |
 
 **Scope, Intensity, Source Policy & Disk-Write Controls**:
 - **Scope & Intensity**: Supports `structural` (free restructuring), `bounded` (keep sentence/paragraph boundaries), and `in-place` (edit strictly within existing sentences), plus legacy intensity flags `minimal` / `standard` / `aggressive` (adjusts intensity without changing scope).
@@ -110,7 +110,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # Zero-dependency validator (P1–P32 parity, refs, leaks, 11 Markdown guards)
 ├── tests/
-│   ├── cases.md                   # 40 behavioral regression cases (Chinese spec, bilingual inputs)
+│   ├── cases.md                   # 44 behavioral regression cases (Chinese spec, bilingual inputs)
 │   └── fixtures/
 │       └── structure.md           # Multi-element Markdown preservation fixture
 ├── .github/
