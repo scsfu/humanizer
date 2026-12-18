@@ -44,7 +44,7 @@ nested fence sample
 2. 执行 `./deploy.sh --region {{region}} --dry-run` 验证配置。
 3. 观察 P99 延迟稳定后再切全量流量。
 
-[ref-doc]: https://example.com/docs
+[ref-doc]: https://example.com/docs "Reference Guide"
 [ref-angle]: <https://example.com/angle-ref>
 
 测试多行行内代码 `span
@@ -92,8 +92,13 @@ Setext 小节
 | 鉴权 | ops |
 ## 接口 | 变更说明
 
-- 清单内嵌套围栏示例：
+- 清单内嵌套围栏与表格示例：
     ```yaml
     nested_in_list: true
     # [TBD: inside-list-fence]
     ```
+    | 项目 | 状态 |
+    | --- | --- |
+    | 校验 | 通过 |
+
+行内代码中的 `<!--` 注释前缀不应屏蔽后续 <a id="after-code-comment"></a> 锚点 -->。

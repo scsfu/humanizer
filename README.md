@@ -100,7 +100,7 @@ Humanizer 是一个面向 AI Coding / Writing Agent 的写作编辑技能，整�
 > As you know, our SLA requires 99.9% monthly uptime. An error was made during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
 
 **改后**
-> Tuesday's deploy took checkout offline for 18 minutes. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
+> During Tuesday's deploy, checkout was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
 
 <details>
 <summary>展开查看分组修订清单与交互式撤销示例</summary>

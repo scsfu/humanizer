@@ -17,14 +17,18 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
       - name: Run skill static validation
         run: python3 scripts/validate_skill.py
@@ -41,5 +45,9 @@ jobs:
           python3 -c "import sys; from pathlib import Path; orig = Path('tests/fixtures/structure.md').read_bytes(); mutated = orig.replace(b'retry_limit: 3', b'retry_limit: 9'); assert mutated != orig, 'mutated replacement was a no-op'; Path(sys.argv[1]).write_bytes(mutated)" "$TMP_DIR/mutated.md"
           if python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md "$TMP_DIR/mutated.md"; then
             echo 'Expected --check-markdown to fail on mutated fenced code' >&2
+            exit 1
+          fi
+          if python3 scripts/validate_skill.py --check-markdown tests/fixtures/structure.md "$TMP_DIR/nonexistent.md"; then
+            echo 'Expected --check-markdown to fail on missing file' >&2
             exit 1
           fi

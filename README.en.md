@@ -83,12 +83,14 @@ Checkpoints use `P1`–`P32` so they never collide with document sections `§1`�
 > As you know, our SLA requires 99.9% monthly uptime. An error was made during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
 
 **After**
-> Tuesday's deploy took checkout offline for 18 minutes. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
+> During Tuesday's deploy, checkout was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
 
 More bilingual examples (technical postmortems, workplace emails, casual rants, note-to-draft, and keep-unchanged counterexamples) are in [`references/examples.md`](references/examples.md).
 
 <details>
-<summary>Expand Grouped Revision List & interactive undo example</summary>
+<summary>Expand Grouped Revision List & interactive undo example (Chinese output format)</summary>
+
+The Grouped Revision List uses fixed Chinese section headers (`判断：` / `不动：` / `### 需你拍板` / `### 已稳妥处理`) and accepts both Chinese and English undo commands (e.g., `undo 1, 2`, `keep safe edits only`, `accept all`).
 
 ```text
 判断：黑话/AI 模板较多

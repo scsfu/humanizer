@@ -200,10 +200,10 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
     return meta, errors
 
 
-def _match_fence_open(line: str, *, allow_indented: bool = False) -> Optional[Tuple[str, str, int, bool]]:
+def _match_fence_open(line: str, *, allow_indented: bool = False) -> Optional[Tuple[str, str, int, int]]:
     """Match a CommonMark fenced code opener (including inside blockquotes or list items).
 
-    Returns (blockquote_prefix_pattern, fence_char, fence_len, is_indented) or None.
+    Returns (blockquote_prefix_pattern, fence_char, fence_len, indent_cols) or None.
     Per CommonMark, top-level indentation is 0-3 spaces (not tabs); 4+ space/tab
     indentation is only permitted when `allow_indented=True` (inside a list item).
     Backtick fence info strings may not contain backticks.
@@ -218,8 +218,8 @@ def _match_fence_open(line: str, *, allow_indented: bool = False) -> Optional[Tu
         return None
     bq_depth = bq_raw.count(">")
     bq_re = r"(?: {0,3}>[ \t]?){" + str(bq_depth) + r"}" if bq_depth else ""
-    is_indented = len(indent_str) >= 4 or "\t" in indent_str
-    return bq_re, fence_char, len(fence), is_indented
+    indent_cols = len(indent_str.expandtabs(4))
+    return bq_re, fence_char, len(fence), indent_cols
 
 
 def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
@@ -237,7 +237,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
     bq_re = ""
     fence_char = ""
     fence_len = 0
-    fence_indented = False
+    fence_indent_cols = 0
     buf: List[str] = []
 
     bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
@@ -260,7 +260,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             bq_re = ""
             fence_char = ""
             fence_len = 0
-            fence_indented = False
+            fence_indent_cols = 0
             in_indented_code = False
             prev_can_start_code = True
             prev_blank = True
@@ -297,7 +297,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
 
             if opened:
                 in_fence = True
-                bq_re, fence_char, fence_len, fence_indented = opened
+                bq_re, fence_char, fence_len, fence_indent_cols = opened
                 buf = [line]
                 if prose_lines and prose_lines[-1] != "":
                     prose_lines.append("")
@@ -325,16 +325,23 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
         else:
             buf.append(line)
             stripped_lines.append("")
-            close_indent = r"[ \t]*" if fence_indented else r" {0,3}"
-            close_re = rf"^{bq_re}{close_indent}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$"
-            if re.match(close_re, line):
+            close_re = rf"^{bq_re}([ \t]*){re.escape(fence_char)}{{{fence_len},}}[ \t]*$"
+            cm = re.match(close_re, line)
+            is_valid_close = False
+            if cm:
+                close_cols = len(cm.group(1).expandtabs(4))
+                if fence_indent_cols >= 4:
+                    is_valid_close = max(1, fence_indent_cols - 3) <= close_cols <= fence_indent_cols + 3
+                else:
+                    is_valid_close = close_cols <= 3 and "\t" not in cm.group(1)
+            if is_valid_close:
                 fenced_blocks.append("\n".join(buf))
                 buf = []
                 in_fence = False
                 bq_re = ""
                 fence_char = ""
                 fence_len = 0
-                fence_indented = False
+                fence_indent_cols = 0
                 in_indented_code = False
                 prev_can_start_code = True
                 prev_blank = False
@@ -351,6 +358,50 @@ def strip_fenced_blocks(text: str) -> str:
     return "\n".join(stripped_lines)
 
 
+def _mask_html_comments_outside_inline_code(text: str) -> str:
+    """Mask HTML comments (`<!--...-->`) with spaces (preserving newlines) while skipping inline code spans."""
+    out = list(text)
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == "`":
+            j = i
+            while j < n and text[j] == "`":
+                j += 1
+            tick_len = j - i
+            k = j
+            found = -1
+            while k < n:
+                if text[k] == "`":
+                    m = k
+                    while m < n and text[m] == "`":
+                        m += 1
+                    if m - k == tick_len:
+                        found = m
+                        break
+                    k = m
+                else:
+                    k += 1
+            if found != -1:
+                i = found
+                continue
+            i = j
+            continue
+        if text.startswith("<!--", i):
+            end = text.find("-->", i + 4)
+            if end != -1:
+                for idx in range(i, end + 3):
+                    if out[idx] != "\n":
+                        out[idx] = " "
+                i = end + 3
+                continue
+        i += 1
+    return "".join(out)
+
+
 def extract_sections(text: str) -> Tuple[Set[int], Set[str]]:
     """Extract top-level `## N.` sections and subsection numbers (`N.M`).
 
@@ -359,7 +410,7 @@ def extract_sections(text: str) -> Tuple[Set[int], Set[str]]:
     """
     if text.startswith("\ufeff"):
         text = text[1:]
-    cleaned = re.sub(r"<!--.*?-->", "", strip_fenced_blocks(text), flags=re.DOTALL)
+    cleaned = _mask_html_comments_outside_inline_code(strip_fenced_blocks(text))
     top_level: Set[int] = set()
     subsections: Set[str] = set()
     current_top: Optional[int] = None
@@ -413,8 +464,8 @@ def check_patterns_and_weak_signals(skill_text: str, patterns_text: str) -> List
 
     skill_weak: Set[int] = set()
     for segment in re.split(r"[｜|\n]", sec4):
-        if "(弱单独信号)" in segment:
-            prefix = segment.split("(弱单独信号)", 1)[0]
+        if "【弱单独信号】" in segment:
+            prefix = segment.split("【弱单独信号】", 1)[0]
             nums = re.findall(r"\bP(\d+)\.", prefix)
             if nums:
                 skill_weak.add(int(nums[-1]))
@@ -465,11 +516,8 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
         r"(§\d+(?:\.\d+)?(?:`?\s*(?:[–~～-]|[,，、/]|(?:与|和|至|到|或|及|and|or))\s*§?\d+(?:\.\d+)?)*)"
     )
 
-    def _mask_html_comments(s: str) -> str:
-        return re.sub(r"<!--.*?-->", lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)), s, flags=re.DOTALL)
-
     for rel, txt in files_map.items():
-        cleaned = _mask_html_comments(strip_fenced_blocks(txt))
+        cleaned = _mask_html_comments_outside_inline_code(strip_fenced_blocks(txt))
 
         # Precompute inline-code mask so multi-token code examples (e.g. `` `SKILL.md §99` `` or
         # `` `example: references/missing.md` ``) are skipped, while bare paths and standalone
@@ -646,7 +694,7 @@ def check_optional_repo_docs(case_count: int, example_count: int = 0) -> List[st
 
         # Verify weak-alone signal parity inside any P1-P32 <details> summary block
         details_m = re.search(
-            r"<details>.*?P1[–-]P32.*?</details>",
+            r"<details>(?:(?!</details>).)*?P1[–-]P32(?:(?!</details>).)*?</details>",
             txt,
             flags=re.DOTALL,
         )
@@ -898,13 +946,14 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
     # Reference link definitions: [label]: https://... or [label]: <https://...> "optional title"
     ref_targets: List[str] = []
     ref_re = re.compile(
-        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[((?:\\.|[^\\\]\n])+)\]:(?:[ \t]*\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
+        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[((?:\\.|[^\\\]\n])+)\]:(?:[ \t]*\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
         flags=re.MULTILINE,
     )
     rem_chars = list(remaining)
     for m in ref_re.finditer(remaining):
         dest = m.group(2) if m.group(2) is not None else m.group(3)
-        ref_targets.append(f"[{m.group(1)}]: {dest}")
+        title_suffix = f" {m.group(4)}" if m.group(4) else ""
+        ref_targets.append(f"[{m.group(1)}]: {dest}{title_suffix}")
         for idx in range(m.start(), m.end()):
             if rem_chars[idx] != "\n":
                 rem_chars[idx] = " "
@@ -924,7 +973,7 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
 def extract_explicit_ids(prose_no_code: str) -> List[str]:
     """Extract HTML id attributes (excluding HTML comments & data-id/custom-id) and Markdown `{#id}` anchors."""
     ids: List[str] = []
-    cleaned = re.sub(r"<!--.*?-->", "", prose_no_code, flags=re.DOTALL)
+    cleaned = _mask_html_comments_outside_inline_code(prose_no_code)
     tag_re = re.compile(r"<[a-zA-Z][a-zA-Z0-9:-]*(\s+(?:\"[^\"]*\"|'[^']*'|[^>'\"])*)?>")
     attr_re = re.compile(
         r"(?<![a-zA-Z0-9_-])([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`/]+))"
@@ -1045,21 +1094,22 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             s = s[:-1]
         return len(re.split(r"(?<!\\)(?:\\\\)*\|", s))
 
-    # Detect GFM pipe tables (single-column pipe-bordered or multi-column with matching column counts)
+    # Detect GFM pipe tables (single-column pipe-bordered or multi-column with matching column counts; supports list-indented tables)
     table_indices: Set[int] = set()
     delim_re = re.compile(
-        r"^ {0,3}(?:\|\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)*\s*\||\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?)\s*$"
+        r"^[ \t]*(?:\|\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)*\s*\||\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?)\s*$"
     )
     for idx, uline in enumerate(unquoted_lines):
         if (
             idx > 0
+            and idx not in indented_code_indices
+            and (idx - 1) not in indented_code_indices
             and bq_prefixes[idx] == bq_prefixes[idx - 1]
             and delim_re.match(uline)
             and "|" in unquoted_lines[idx - 1]
             and not atx_heading_re.match(unquoted_lines[idx - 1])
             and not list_item_re.match(unquoted_lines[idx - 1])
             and not thematic_break_re.match(unquoted_lines[idx - 1])
-            and not indented_code_re.match(unquoted_raw_lines[idx - 1])
             and _count_gfm_cells(unquoted_lines[idx - 1]) == _count_gfm_cells(uline)
         ):
             table_indices.add(idx - 1)
@@ -1067,13 +1117,13 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             k = idx + 1
             while (
                 k < len(unquoted_lines)
+                and k not in indented_code_indices
                 and bq_prefixes[k] == bq_prefixes[idx]
                 and unquoted_lines[k].strip()
                 and "|" in unquoted_lines[k]
                 and not atx_heading_re.match(unquoted_lines[k])
                 and not list_item_re.match(unquoted_lines[k])
                 and not thematic_break_re.match(unquoted_lines[k])
-                and not indented_code_re.match(unquoted_raw_lines[k])
             ):
                 table_indices.add(k)
                 k += 1
@@ -1082,22 +1132,24 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     # Extract ATX headings and CommonMark Setext headings (including multi-line Setext) in document order
     setext_underline_re = re.compile(r"^ {0,3}(?:=+|-+)\s*$")
     non_setext_prev_re = re.compile(
-        r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|(?:=+|-+)\s*$|\[(?:\\.|[^\\\]\n])+\]:)"
+        r"^ {0,3}(?:#{1,6}(?:[ \t]+|$)|[-*+]\s+|\d+[.)]\s+|(?:=+|-+)\s*$|\[(?:\\.|[^\\\]\n])+\]:)"
     )
 
     def _is_setext_paragraph_line(line_idx: int) -> bool:
         return (
             line_idx not in table_indices
             and line_idx not in setext_underline_indices
+            and line_idx not in indented_code_indices
             and bool(unquoted_lines[line_idx].strip())
             and not indented_code_re.match(unquoted_raw_lines[line_idx])
+            and not thematic_break_re.match(unquoted_lines[line_idx])
             and not non_setext_prev_re.match(unquoted_lines[line_idx])
         )
 
     heading_entries: List[Tuple[int, str]] = []
     setext_underline_indices: Set[int] = set()
     for idx, uline in enumerate(unquoted_lines):
-        if re.match(r"^ {0,3}#{1,6}\s+", uline):
+        if atx_heading_re.match(uline):
             heading_entries.append((idx, prose_lines[idx]))
         elif (
             idx > 0
@@ -1394,7 +1446,7 @@ def run_self_test() -> List[str]:
     if edge_links != [
         "<https://example.com/a(b>",
         "https://example.com/ml",
-        "[ref]: https://example.com/a",
+        '[ref]: https://example.com/a "title"',
     ]:
         errors.append(f"self-test 失败：尖括号参考/行内链接或跨行链接解析异常：{edge_links!r}")
 
@@ -1687,6 +1739,58 @@ def run_self_test() -> List[str]:
         or list_cont_fence["placeholders"]
     ):
         errors.append(f"self-test 失败：列表续行后缩进围栏代码块漏检或泄漏：{list_cont_fence!r}")
+
+    # 8q. List-indented fence closing indent bounds (reject 0-space or over-indented inner fences)
+    indented_close = extract_markdown_structures(
+        b"- item\n"
+        b"    ```bash\n"
+        b"        ```\n"
+        b"    echo still-inside\n"
+        b"    ```\n"
+    )
+    if len(indented_close["fenced_code"]) != 1 or "echo still-inside" not in indented_close["fenced_code"][0]:
+        errors.append(f"self-test 失败：列表缩进围栏被过度缩进内部反引号提前闭合：{indented_close['fenced_code']!r}")
+
+    # 8r. Inline code `<!--` must not swallow subsequent sections or explicit IDs
+    sec_top, _ = extract_sections("## 1. A\nUse `<!--` here.\n## 2. Real\nEnd -->\n")
+    if sec_top != {1, 2}:
+        errors.append(f"self-test 失败：行内代码中的 `<!--` 吞掉了后续章节：{sec_top!r}")
+    ids_after_code_comment = extract_explicit_ids("Use `<!--` here <a id='real'></a> end -->")
+    if ids_after_code_comment != ["real"]:
+        errors.append(f"self-test 失败：行内代码中的 `<!--` 吞掉了显式 ID：{ids_after_code_comment!r}")
+
+    # 8s. Thematic break before `---` must not be misclassified as a Setext heading; bare `##` is a heading
+    tb_setext = extract_markdown_structures(b"***\n---\n\n##\nBody\n")
+    if tb_setext["headings"] != ["##"]:
+        errors.append(f"self-test 失败：分隔线后 `---` 误判或裸 `##` 漏检：{tb_setext['headings']!r}")
+
+    # 8t. Reference link definition title changes must be detected
+    ref_title_diff = compare_markdown_bytes(
+        b'[doc]: https://example.com "Old Title"\n',
+        b'[doc]: https://example.com "New Title"\n',
+    )
+    if not ref_title_diff:
+        errors.append("self-test 失败：引用式链接定义 title 变更漏报")
+
+    # 8u. 4-space indented GFM pipe table inside a list item must be protected
+    list_indented_tbl = extract_markdown_structures(
+        b"- item\n    | A | B |\n    | --- | --- |\n    | 1 | 2 |\n"
+    )
+    if list_indented_tbl["table_rows"] != ["| A | B |", "| --- | --- |", "| 1 | 2 |"]:
+        errors.append(f"self-test 失败：列表内 4 空格缩进表格漏检：{list_indented_tbl['table_rows']!r}")
+
+    # 8v. Non-greedy <details> regex must not span across an earlier unrelated <details> block
+    two_details = (
+        "<details><summary>Other</summary>`P99`</details>\n"
+        "<details><summary>P1–P32</summary>`P1`</details>"
+    )
+    m_two = re.search(
+        r"<details>(?:(?!</details>).)*?P1[–-]P32(?:(?!</details>).)*?</details>",
+        two_details,
+        flags=re.DOTALL,
+    )
+    if not m_two or "`P99`" in m_two.group(0):
+        errors.append(f"self-test 失败：<details> 正则跨块吞并了前序折叠块：{m_two.group(0) if m_two else None!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
