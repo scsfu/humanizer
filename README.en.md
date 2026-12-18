@@ -1,0 +1,113 @@
+<div align="center">
+
+# Humanizer
+
+**Bilingual (Chinese / English) Agent Skill for Removing AI Writing Patterns, Drafting from Raw Notes, and Interactive Revision Lists**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Language](https://img.shields.io/badge/Language-中文%20%2F%20English-2ea44f.svg)](README.en.md)
+[![Checkpoints](https://img.shields.io/badge/Checkpoints-P1--P32-orange.svg)](references/patterns.md)
+[![Format](https://img.shields.io/badge/Format-Agent%20Skill-555555.svg)](SKILL.md)
+
+[简体中文](README.md) · **English**
+
+</div>
+
+Humanizer is an editing and drafting skill for AI coding and writing agents. It consolidates rules and regression boundaries from three MIT-licensed upstream projects: [blader/humanizer](https://github.com/blader/humanizer) (`v5.0.0`), [op7418/Humanizer-zh](https://github.com/op7418/Humanizer-zh) (`2026-09-23`), and [MrGeDiao/shuorenhua](https://github.com/MrGeDiao/shuorenhua) (`v3.0.0`).
+
+It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forced triads, and stiff translationese across articles, reports, technical docs, emails, reviews, interviews, and code documentation. It also drafts plain first versions from raw notes, meeting minutes, or `git diff` without inventing unstated facts.
+
+> **Scope**: The goal is clear prose that sounds like the author addressing the intended reader. It does **not** detect AI authorship, target AI-detector bypass, or output an "AI score".
+
+## Core Design Principles
+
+1. **Strict Priority Order**: `Hard constraints (facts / quotes / code / safety) > Explicit user instruction > Writing samples & .shuorenhua.md > 32 checkpoints (P1–P32)`. Pattern matches are clues, never overrides.
+2. **Zero Fabrication by Default**: Never add numbers, dates, names, sources, or anecdotes missing from the input. Preserve negation scope, conditions, tense, completion status, and the author's judgment strength.
+3. **Structure & Code Protection**: Code/config/log/command fences (both ```` ``` ```` and `~~~`), inline code, paths, URLs, YAML frontmatter, table cells, explicit IDs, direct quotes, and local Markdown headings/anchors stay intact by default.
+4. **Anti-Over-Editing Guardrails**: Every edit goes through a read-aloud check and a two-way fact check to prevent common rewriting artifacts—choppy fake-casual fragments, forced filler phrases, newly invented closing morals, or imagined reader reactions.
+
+## Five Modes
+
+| Mode | Trigger Examples | Behavior & Output |
+| :--- | :--- | :--- |
+| **Default Edit** | humanize / polish / remove AI tone | Edits only affected parts; processes long docs section-by-section without collapsing into a summary; returns clean text unchanged if no issues exist. |
+| **Review Only** | review only / annotate without rewriting | Flags vague claims, missing sources, contradictions, and wordiness with concrete fix directions—no full rewrite, no file changes. |
+| **Draft from Notes** | draft from bullet points / minutes / `git diff` | Scales length strictly to source material; reports only observed facts and marks required missing fields as `[待补：...]`. |
+| **Plain / De-hype** | tone down marketing / write plainly | Opt-in only. Strips empty hype and superlatives while keeping verifiable claims, rankings, guarantees, metrics, and author arguments. |
+| **Grouped Revision List** | revision list / annotated edits / replace jargon | Classifies jargon density, lists protected `不动：` terms, groups edits into **Needs Approval (`【猜的】`)** and **Safe Edits (`【等义】/【删除】/【校对】`)**, and supports per-item undo. |
+
+**Scope & Disk-Write Controls**:
+- Supports `structural` (free restructuring), `bounded` (keep sentence/paragraph boundaries), and `in-place` (edit strictly within existing sentences).
+- Local files are modified on disk only when the user's verb explicitly requests writing back; review or revision-list requests leave files untouched by default.
+
+## 32 Checkpoints (`P1`–`P32`)
+
+Checkpoints use `P1`–`P32` so they never collide with document sections `§1`–`§6`. Entries marked as weak standalone signals never trigger edits in isolation.
+
+| Category | Range | Focus |
+| :--- | :--- | :--- |
+| **A. Staging Instead of Stating** | `P1`–`P5` | False contrasts ("not just X, but Y"), empty one-line closers & dramatic fragments, faux-deep aphorisms, staged run-ups & `"the part"` stand-ins, arguing with no one & phantom disclaimers |
+| **B. Rhythm by Rule** | `P6`–`P11` | Forced triads & paragraph templates, repeated openings, dash overuse, stacked qualifiers, forced compounds, unnecessary passive voice |
+| **C. Inflation & Borrowed Authority** | `P12`–`P18` | Overused AI vocabulary, inflated significance & generic reactions, vague association, shallow `-ing` tails, brochure language, vague authority appeals, avoiding `is`/`has` & synonym drift |
+| **D. Formatting by Rule** | `P19`–`P21` | Decorative bold & pseudo-lists, decorative headings & emoji clutter, punctuation & quote consistency (preserves Traditional Chinese `「」` and English quote style) |
+| **E. Chat & Draft Leftovers** | `P22`–`P25` | Chatbot residue, knowledge-cutoff disclaimers & speculative filler, first sentence repeating the heading, meta-narration & layout self-reference |
+| **F. Chinese-Specific & Reply Checks** | `P26`–`P32` | Stacked `的` modifiers, verbose `进行 + verb`, passive stacking, empty four-character idioms, generic "as technology develops" openers, cliché closing wishes, and re-explaining what the reader already knows (bilingual) |
+
+Full rules, edge cases, and before/after examples live in [`references/patterns.md`](references/patterns.md).
+
+## Before / After Example
+
+**Before**
+> As you know, our SLA requires 99.9% monthly uptime. An error was made during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
+
+**After**
+> Tuesday's deploy took checkout offline for 18 minutes. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
+
+More bilingual examples (technical postmortems, workplace emails, casual rants, note-to-draft, and keep-unchanged counterexamples) are in [`references/examples.md`](references/examples.md).
+
+## Installation
+
+Clone into your agent's skills directory (compatible with Claude Code, Codex, Cursor, Gemini, and other `SKILL.md`-based runtimes):
+
+```bash
+# Claude Code (global)
+git clone https://github.com/scsfu/humanizer.git ~/.claude/skills/humanizer
+
+# Codex (global)
+git clone https://github.com/scsfu/humanizer.git ~/.codex/skills/humanizer
+
+# Project-local
+git clone https://github.com/scsfu/humanizer.git .claude/skills/humanizer
+```
+
+## Project Preferences (`.shuorenhua.md`)
+
+Copy [`.shuorenhua.example.md`](.shuorenhua.example.md) to `.shuorenhua.md` in your project root to define:
+- `## 不动` — brand names, domain terms, and metric definitions kept verbatim.
+- `## 必改` — project-banned buzzwords or fixed replacements.
+- `## 语感样本` — 2–3 short passages representing your tone (used strictly for rhythm and register, never for facts).
+
+## Repository Layout
+
+```text
+humanizer/
+├── SKILL.md                    # Core skill instructions, priority rules, mode routing, P1–P32 index
+├── references/
+│   ├── patterns.md             # Full P1–P32 reference with bilingual examples and keep-boundaries
+│   ├── editing-guide.md        # Edge-case guardrails, informal voice protection, drafting rules
+│   ├── revision-mode.md        # Grouped revision list format, disk-write protocol, undo commands
+│   └── examples.md             # 7 calibrated editing scenarios and counterexamples
+├── .shuorenhua.example.md      # Project preference template
+├── README.md                   # Simplified Chinese README
+├── README.en.md                # English README
+└── LICENSE                     # MIT License
+```
+
+## Credits & License
+
+Consolidated from three MIT-licensed upstream repositories:
+- [blader/humanizer](https://github.com/blader/humanizer) (`v5.0.0`, `a7d8ee0`)
+- [op7418/Humanizer-zh](https://github.com/op7418/Humanizer-zh) (`2026-09-23`, `f4518a8`)
+- [MrGeDiao/shuorenhua](https://github.com/MrGeDiao/shuorenhua) (`v3.0.0`, `7e4f6e6`)
+
+Licensed under the [MIT License](LICENSE).
