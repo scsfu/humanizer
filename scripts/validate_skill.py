@@ -99,7 +99,7 @@ def _strip_yaml_scalar(value: str) -> str:
 
 def extract_frontmatter_block(text: str) -> str:
     """Extract YAML frontmatter block supporting UTF-8 BOM, LF, CRLF, and empty frontmatter."""
-    match = re.match(r"\A\ufeff?---\r?\n(.*?\r?\n)?---(?:\r?\n|\Z)", text, flags=re.DOTALL)
+    match = re.match(r"\A\ufeff?---[ \t]*\r?\n(.*?\r?\n)?---[ \t]*(?:\r?\n|\Z)", text, flags=re.DOTALL)
     return match.group(0) if match else ""
 
 
@@ -129,20 +129,36 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
         key = key.strip()
         val_stripped = _strip_yaml_scalar(raw_val)
         if re.match(r"^[|>](?:[+-]?\d?|\d[+-]?)$", val_stripped):
-            block_lines: List[str] = []
+            raw_block: List[str] = []
             i += 1
             while i < len(inner_lines):
                 nxt = inner_lines[i]
                 if not nxt.strip():
-                    block_lines.append("")
+                    raw_block.append("")
                     i += 1
                 elif nxt[0].isspace():
-                    block_lines.append(nxt.strip())
+                    raw_block.append(nxt)
                     i += 1
                 else:
                     break
-            joiner = "\n" if val_stripped.startswith("|") else " "
-            meta[key] = joiner.join(block_lines).strip()
+            non_empty = [ln for ln in raw_block if ln.strip()]
+            min_indent = min((len(ln) - len(ln.lstrip(" ")) for ln in non_empty), default=0)
+            dedented = [ln[min_indent:] if ln.strip() else "" for ln in raw_block]
+            if val_stripped.startswith("|"):
+                meta[key] = "\n".join(dedented).strip()
+            else:
+                paras: List[str] = []
+                cur: List[str] = []
+                for ln in dedented:
+                    if not ln:
+                        if cur:
+                            paras.append(" ".join(cur))
+                            cur = []
+                    else:
+                        cur.append(ln.strip())
+                if cur:
+                    paras.append(" ".join(cur))
+                meta[key] = "\n".join(paras).strip()
             continue
         meta[key] = val_stripped
         i += 1
@@ -347,7 +363,7 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
     # Supports `SKILL.md §1`, `SKILL.md §1–§2`, `SKILL.md §1, §2`, `SKILL.md §1 与 §2`
     cross_re = re.compile(
         r"`?(SKILL\.md|references/[a-zA-Z0-9._-]+\.md)`?\s*"
-        r"(§\d+(?:\.\d+)?(?:\s*(?:[–-]|[,，、/]|(?:与|和|and))\s*§\d+(?:\.\d+)?)*)"
+        r"(§\d+(?:\.\d+)?(?:\s*(?:[–-]|[,，、/]|(?:与|和|至|到|and))\s*§\d+(?:\.\d+)?)*)"
     )
 
     for rel, txt in files_map.items():
@@ -584,9 +600,20 @@ def extract_and_mask_inline_code(prose: str) -> Tuple[List[str], str]:
     return spans, "".join(out_chars)
 
 
-def _extract_inline_links(text: str) -> List[str]:
-    """Extract inline link/image destinations supporting nested brackets and quoted titles."""
+def _is_blank_line_at(text: str, pos: int) -> bool:
+    """Return True if text[pos] is a newline immediately followed by a blank line."""
+    if pos >= len(text) or text[pos] != "\n":
+        return False
+    k = pos + 1
+    while k < len(text) and text[k] in (" ", "\t", "\r"):
+        k += 1
+    return k < len(text) and text[k] == "\n"
+
+
+def _extract_inline_links(text: str) -> Tuple[List[str], str]:
+    """Extract inline link/image destinations supporting nested brackets, angle-bracket URLs, and single-line breaks."""
     targets: List[str] = []
+    masked = list(text)
     n = len(text)
     i = 0
 
@@ -605,10 +632,12 @@ def _extract_inline_links(text: str) -> List[str]:
             j = start + 1
             b_depth = 1
             found_close = -1
-            while j < n and text[j] != "\n":
+            while j < n:
                 if text[j] == "\\" and j + 1 < n:
                     j += 2
                     continue
+                if text[j] == "\n" and _is_blank_line_at(text, j):
+                    break
                 if text[j] == "[":
                     b_depth += 1
                 elif text[j] == "]":
@@ -621,20 +650,31 @@ def _extract_inline_links(text: str) -> List[str]:
             if found_close != -1 and found_close + 1 < n and text[found_close + 1] == "(":
                 inner_label = text[start + 1 : found_close]
                 if "[" in inner_label:
-                    targets.extend(_extract_inline_links(inner_label))
+                    inner_targets, _ = _extract_inline_links(inner_label)
+                    targets.extend(inner_targets)
                 p = found_close + 2
                 depth = 1
                 in_quote: Optional[str] = None
-                while p < n and text[p] != "\n" and depth > 0:
+                in_angle = False
+                while p < n and depth > 0:
                     if text[p] == "\\" and p + 1 < n:
                         p += 2
+                        continue
+                    if text[p] == "\n" and (in_angle or _is_blank_line_at(text, p)):
+                        break
+                    if in_angle:
+                        if text[p] == ">":
+                            in_angle = False
+                        p += 1
                         continue
                     if in_quote:
                         if text[p] == in_quote:
                             in_quote = None
                         p += 1
                         continue
-                    if text[p] in ('"', "'"):
+                    if text[p] == "<" and depth == 1:
+                        in_angle = True
+                    elif text[p] in ('"', "'"):
                         in_quote = text[p]
                     elif text[p] == "(":
                         depth += 1
@@ -643,43 +683,59 @@ def _extract_inline_links(text: str) -> List[str]:
                         if depth == 0:
                             break
                     p += 1
-                if depth == 0:
+                if depth == 0 and not in_angle:
                     raw_dest = text[found_close + 2 : p].strip()
                     if raw_dest:
                         targets.append(raw_dest)
+                    for idx in range(i, p + 1):
+                        if masked[idx] != "\n":
+                            masked[idx] = " "
                     i = p + 1
                     continue
         i += 1
 
-    return targets
+    return targets, "".join(masked)
 
 
 def extract_link_targets(prose_no_code: str) -> List[str]:
-    """Extract inline links (with nested brackets & balanced parens), autolinks, and reference definitions."""
-    targets = _extract_inline_links(prose_no_code)
+    """Extract inline links (with nested brackets & balanced parens), reference definitions, and autolinks."""
+    targets, remaining = _extract_inline_links(prose_no_code)
+
+    # Reference link definitions: [label]: https://... or [label]: <https://...> "optional title"
+    ref_targets: List[str] = []
+    ref_re = re.compile(
+        r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
+        flags=re.MULTILINE,
+    )
+    rem_chars = list(remaining)
+    for m in ref_re.finditer(remaining):
+        dest = m.group(2) if m.group(2) is not None else m.group(3)
+        ref_targets.append(f"[{m.group(1)}]: {dest}")
+        for idx in range(m.start(), m.end()):
+            if rem_chars[idx] != "\n":
+                rem_chars[idx] = " "
+    remaining_no_ref = "".join(rem_chars)
 
     # Autolinks <https://...> / <http://...> / <mailto:...> / <user@example.com>
     for m in re.finditer(
         r"<((?:https?://|mailto:)[^>\s]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)>",
-        prose_no_code,
+        remaining_no_ref,
     ):
         targets.append(m.group(1))
 
-    # Reference link definitions: [label]: https://...
-    for m in re.finditer(r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(\S+)", prose_no_code, flags=re.MULTILINE):
-        targets.append(f"[{m.group(1)}]: {m.group(2)}")
-
+    targets.extend(ref_targets)
     return targets
 
 
 def extract_explicit_ids(prose_no_code: str) -> List[str]:
-    """Extract HTML id attributes (excluding data-id/custom-id) and Markdown `{#id}` anchors."""
+    """Extract HTML id attributes (excluding HTML comments & data-id/custom-id) and Markdown `{#id}` anchors."""
     ids: List[str] = []
+    cleaned = re.sub(r"<!--.*?-->", "", prose_no_code, flags=re.DOTALL)
     tag_re = re.compile(r"<[a-zA-Z][a-zA-Z0-9:-]*(\s+(?:\"[^\"]*\"|'[^']*'|[^>'\"])*)?>")
     attr_re = re.compile(
         r"(?<![a-zA-Z0-9_-])([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`]+))"
     )
-    for tag_m in tag_re.finditer(prose_no_code):
+    for tag_m in tag_re.finditer(cleaned):
         attr_str = tag_m.group(1) or ""
         for am in attr_re.finditer(attr_str):
             if am.group(1).lower() == "id":
@@ -687,7 +743,7 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
                 if val:
                     ids.append(val)
 
-    for m in re.finditer(r"\{#([a-zA-Z0-9_.:-]+)\}", prose_no_code):
+    for m in re.finditer(r"\{#([a-zA-Z0-9_.:-]+)\}", cleaned):
         ids.append(m.group(1))
 
     return ids
@@ -712,30 +768,40 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     fenced_code, prose_lines, _ = _split_fenced_lines(body)
 
     prose = "\n".join(prose_lines)
-    headings = [line for line in prose_lines if re.match(r"^ {0,3}#{1,6}\s+", line)]
     inline_code, prose_no_code = extract_and_mask_inline_code(prose)
+    prose_no_code_lines = prose_no_code.splitlines() if prose_no_code else []
+
+    headings = [
+        prose_lines[idx]
+        for idx, line in enumerate(prose_no_code_lines)
+        if re.match(r"^ {0,3}#{1,6}\s+", line)
+    ]
     link_targets = extract_link_targets(prose_no_code)
     placeholders = re.findall(
-        r"\[TBD\]|\{\{[^}\n]+\}\}|\[待补[：:][^\]\n]+\]",
+        r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补[：:][^\]\n]+\]",
         prose_no_code,
         flags=re.IGNORECASE,
     )
 
-    # Detect both standard pipe-bordered rows and GFM pipe-less tables
+    # Detect both standard pipe-bordered rows and GFM pipe-less tables using inline-code-masked lines
     table_indices: Set[int] = set()
     delim_re = re.compile(r"^\s*\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?\s*$")
-    for idx, line in enumerate(prose_lines):
+    for idx, line in enumerate(prose_no_code_lines):
         if re.match(r"^\s*\|.*\|\s*$", line):
             table_indices.add(idx)
-        elif idx > 0 and delim_re.match(line) and "|" in prose_lines[idx - 1]:
+        elif idx > 0 and delim_re.match(line) and "|" in prose_no_code_lines[idx - 1]:
             table_indices.add(idx - 1)
             table_indices.add(idx)
             k = idx + 1
-            while k < len(prose_lines) and prose_lines[k].strip() and "|" in prose_lines[k]:
+            while k < len(prose_no_code_lines) and prose_no_code_lines[k].strip() and "|" in prose_no_code_lines[k]:
                 table_indices.add(k)
                 k += 1
     table_rows = [prose_lines[idx].strip() for idx in sorted(table_indices)]
-    ordered_steps = [line for line in prose_lines if re.match(r"^\s*\d+\.\s+", line)]
+    ordered_steps = [
+        prose_lines[idx]
+        for idx, line in enumerate(prose_no_code_lines)
+        if re.match(r"^\s*\d+\.\s+", line)
+    ]
     explicit_ids = extract_explicit_ids(prose_no_code)
 
     return {
@@ -927,6 +993,36 @@ def run_self_test() -> List[str]:
     })
     if conj_errs:
         errors.append(f"self-test 失败：跨文件引用连接词 `与` 误报：{conj_errs!r}")
+
+    # 8d. Multiline inline code masking, HTML comments, angle-bracket/multiline links, frontmatter trailing spaces & `至` cross-refs
+    ml_code_struct = extract_markdown_structures(b"Use `foo\n# NotHeading\n1. NotStep` here.\n")
+    if ml_code_struct["headings"] or ml_code_struct["ordered_steps"]:
+        errors.append(f"self-test 失败：多行行内代码泄漏为标题或有序步骤：{ml_code_struct!r}")
+
+    comment_ids = extract_explicit_ids('<!-- <a id="commented"></a> -->\n<a id="live"></a>')
+    if comment_ids != ["live"]:
+        errors.append(f"self-test 失败：HTML 注释内 id 未被忽略：{comment_ids!r}")
+
+    edge_links = extract_link_targets(
+        '[ref]: <https://example.com/a> "title"\n[t](<https://example.com/a(b>)\n[foo\nbar](https://example.com/ml)'
+    )
+    if edge_links != [
+        "<https://example.com/a(b>",
+        "https://example.com/ml",
+        "[ref]: https://example.com/a",
+    ]:
+        errors.append(f"self-test 失败：尖括号参考/行内链接或跨行链接解析异常：{edge_links!r}")
+
+    fm_ts_meta, fm_ts_errs = parse_frontmatter("---  \nname: humanizer\ndescription: >\n  Line one\n\n  Para two\nlicense: MIT\n---  \n")
+    if fm_ts_errs or fm_ts_meta.get("description") != "Line one\nPara two":
+        errors.append(f"self-test 失败：frontmatter 尾随空格或折叠块段落解析异常：{fm_ts_errs!r}, {fm_ts_meta!r}")
+
+    range_errs = check_cross_refs_and_paths({
+        "SKILL.md": "## 1. A\n## 2. B\n",
+        "references/patterns.md": "## 1. X\n见 `SKILL.md` §1 至 §2。\n",
+    })
+    if range_errs:
+        errors.append(f"self-test 失败：跨文件引用连接词 `至` 误报：{range_errs!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"

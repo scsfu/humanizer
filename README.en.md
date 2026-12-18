@@ -110,7 +110,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # Zero-dependency validator (P1–P32 parity, refs, leaks, 11 Markdown guards)
 ├── tests/
-│   ├── cases.md                   # 30 bilingual behavioral regression cases
+│   ├── cases.md                   # 35 bilingual behavioral regression cases
 │   └── fixtures/
 │       └── structure.md           # Multi-element Markdown preservation fixture
 ├── .github/
