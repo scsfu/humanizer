@@ -15,7 +15,7 @@
 - **处理**：删去空洞的否定半句，直接陈述真实内容；若后半句同样无实质信息，整句一并删去。
 - **改前**：这不仅是一个导出按钮，更是通往高效工作的全新入口。它可以导出 CSV。
 - **改后**：这个按钮可以导出 CSV。
-- **保留**：两部分各自提供独立信息，或否定半句纠正真实误解、排除真实怀疑原因（“错误发生在保存阶段，而不是上传阶段”、“We didn't lose the backups. We lost the encryption keys.”、“重在服务，不靠低价”）。
+- **保留**：两部分各自提供独立信息，或否定半句纠正真实误解、排除真实怀疑原因（“错误发生在保存阶段，而不是上传阶段”、“We didn't lose the backups. We lost the encryption keys.”、“重在服务，不靠低价”）；保留排除事实即可，不必硬留僵硬的“不是因为……而是……”模板（可按语境改写为“报错跟内存无关，是缺了……”等更自然的表达）。
 
 ### P2. 单句收尾、空总结与戏剧性碎片（One-line Closers, Empty Verdicts & Dramatic Fragments）
 - **识别**：段末复述前文或强行升华的总结句（“这才是真正的价值”、“Overall / Ultimately”空总结、“That is the real win”、“Let that sink in.”、“Read that again.”、“This matters because...”、“That distinction matters.”）；解释前文例子已经说明白的事的句子；刻意拆散计数的两三字装腔碎片句。
