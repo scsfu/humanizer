@@ -376,13 +376,18 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
     for rel, txt in files_map.items():
         cleaned = _mask_html_comments(strip_fenced_blocks(txt))
 
-        for ref_path in set(re.findall(r"`?(references/[a-zA-Z0-9._-]+\.md)`?", cleaned)):
+        # Precompute inline-code mask so multi-token code examples (e.g. `` `SKILL.md §99` `` or
+        # `` `example: references/missing.md` ``) are skipped, while bare paths and standalone
+        # backticked reference paths (e.g. `` `references/patterns.md` ``) are still validated.
+        code_spans, cleaned_no_code = extract_and_mask_inline_code(cleaned)
+        ref_paths = set(re.findall(r"(?<![/\w.-])(references/[a-zA-Z0-9._-]+\.md)", cleaned_no_code))
+        for span in code_spans:
+            inner = span.strip("`").strip()
+            if re.fullmatch(r"references/[a-zA-Z0-9._-]+\.md", inner):
+                ref_paths.add(inner)
+        for ref_path in sorted(ref_paths):
             if not (ROOT / ref_path).is_file():
                 errors.append(f"{rel} 引用了不存在的参考文件：{ref_path}")
-
-        # Precompute inline-code mask so tokens inside backticks (e.g. `` `SKILL.md §99` ``) are skipped,
-        # while tokens outside backticks (e.g. `` `SKILL.md` §1.2 `` or `` `SKILL.md §1`, §2 ``) are checked against target.
-        _, cleaned_no_code = extract_and_mask_inline_code(cleaned)
         masked = list(cleaned_no_code)
         for m in cross_re.finditer(cleaned):
             target, sec_expr = m.group(1), m.group(2)
@@ -495,7 +500,7 @@ def check_optional_repo_docs(case_count: int) -> List[str]:
         if case_count > 0:
             for line in txt.splitlines():
                 if "cases.md" in line:
-                    m_cnt = re.search(r"#\s*(\d+)\s*(?:条|bilingual\b)", line)
+                    m_cnt = re.search(r"#\s*(\d+)\s*(?:条|(?:bilingual\s+)?behavioral\b|bilingual\b)", line)
                     if m_cnt and int(m_cnt.group(1)) != case_count:
                         errors.append(
                             f"{readme_name} 声明 tests/cases.md 为 {m_cnt.group(1)} 条用例，实际为 {case_count} 条"
@@ -582,7 +587,7 @@ def extract_and_mask_inline_code(prose: str) -> Tuple[List[str], str]:
             while j < n and prose[j] == "`":
                 j += 1
             tick_len = j - i
-            blank_match = re.search(r"\n[ \t]*\n", prose[j:])
+            blank_match = re.search(r"\r?\n[ \t]*\r?\n", prose[j:])
             para_end = j + blank_match.start() if blank_match else n
 
             k = j
@@ -770,7 +775,7 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
         " ",
         cleaned_no_links,
     )
-    for m in re.finditer(r"\{#([a-zA-Z0-9_.:-]+)\}", cleaned_no_links):
+    for m in re.finditer(r"(?<!\\)\{#([a-zA-Z0-9_.:-]+)\}", cleaned_no_links):
         ids.append(m.group(1))
 
     return ids
@@ -1131,6 +1136,28 @@ def run_self_test() -> List[str]:
     bq_head_step = extract_markdown_structures(b"> ## Quoted Heading\n> 1. Quoted Step\n")
     if bq_head_step["headings"] != ["> ## Quoted Heading"] or bq_head_step["ordered_steps"] != ["> 1. Quoted Step"]:
         errors.append(f"self-test 失败：引用块标题或有序步骤漏检：{bq_head_step!r}")
+
+    # 8h. Inline-code reference path isolation, README.en.md case-count regex, escaped \{#id}, and CRLF inline code
+    ref_code_errs = check_cross_refs_and_paths({
+        "SKILL.md": "## 1. A\nExample: `demo: references/nonexistent.md` and `references/really-missing.md`.\n",
+    })
+    if len(ref_code_errs) != 1 or "references/really-missing.md" not in ref_code_errs[0]:
+        errors.append(f"self-test 失败：行内代码内 references 路径校验异常：{ref_code_errs!r}")
+
+    en_cnt_m = re.search(
+        r"#\s*(\d+)\s*(?:条|(?:bilingual\s+)?behavioral\b|bilingual\b)",
+        "│   └── cases.md                 # 40 behavioral regression cases (Chinese spec, bilingual inputs)",
+    )
+    if not en_cnt_m or int(en_cnt_m.group(1)) != 40:
+        errors.append(f"self-test 失败：README.en.md 用例数正则未匹配：{en_cnt_m!r}")
+
+    esc_ids = extract_explicit_ids("Literal \\{#not-an-id} and real {#ok-id}")
+    if esc_ids != ["ok-id"]:
+        errors.append(f"self-test 失败：反斜杠转义 \\{{#id}} 误提取：{esc_ids!r}")
+
+    crlf_spans, _ = extract_and_mask_inline_code("unclosed `tick\r\n\r\nnext `real`")
+    if crlf_spans != ["`real`"]:
+        errors.append(f"self-test 失败：CRLF 段落分隔下反引号解析异常：{crlf_spans!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
