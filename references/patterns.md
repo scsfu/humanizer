@@ -139,7 +139,7 @@
 ### P20. 装饰性/卖关子标题与多余 Emoji（Decorative Headings）
 - **识别**：每个标题前机械堆砌 🚀、💡、✨ 等装饰性 Emoji，无意义水平分隔线、重复标题，以及哗众取宠/卖关子式标题（headings written for effect，如 `All Six Options, On One Screen`）。
 - **处理**：清理装饰性 Emoji；将哗众取宠/卖关子式标题改回直白说明本节内容的标题（如 `All Six Options, On One Screen` → `How the six options compare`）；英文标题优先 Sentence case（除非出版规范要求 Title Case）。编辑本地文件或带目录锚点的 Markdown 文档时，默认保留原标题文字、大小写与层级，避免破坏锚点；若用户要求改标题或重排章节，同步核查站内链接。
-- **保留**：传达真实状态的符号（如状态表里的 ✅/⚠️）、流程箭头，以及契合作者声音的零星表情。
+- **保留**：传达真实状态或禁忌/警告的符号（如状态表与操作清单里的 ✅/⚠️/❌/✗；清理装饰性符号时绝不得丢失否定或禁忌语义）、流程箭头，以及契合作者声音的零星表情。
 
 ### P21. 标点与引号规范（Quotation Marks & Punctuation）`【弱单独信号】`
 - **处理**：
