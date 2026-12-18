@@ -82,3 +82,16 @@ Setext 小节
 
 1) 括号编号步骤一
 2) 括号编号步骤二
+
+    standalone indented code (`not_inline`, [TBD: ignored])
+
+| 模块 | 负责人 |
+| --- | --- |
+| 鉴权 | ops |
+## 接口 | 变更说明
+
+- 清单内嵌套围栏示例：
+    ```yaml
+    nested_in_list: true
+    # [TBD: inside-list-fence]
+    ```

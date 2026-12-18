@@ -200,30 +200,35 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
     return meta, errors
 
 
-def _match_fence_open(line: str) -> Optional[Tuple[str, str, int]]:
-    """Match a CommonMark fenced code opener (including inside blockquotes).
+def _match_fence_open(line: str, *, allow_indented: bool = False) -> Optional[Tuple[str, str, int, bool]]:
+    """Match a CommonMark fenced code opener (including inside blockquotes or list items).
 
-    Returns (blockquote_prefix_pattern, fence_char, fence_len) or None.
-    Per CommonMark, indentation is 0-3 spaces (not tabs), and backtick fence info
-    strings may not contain backticks.
+    Returns (blockquote_prefix_pattern, fence_char, fence_len, is_indented) or None.
+    Per CommonMark, top-level indentation is 0-3 spaces (not tabs); 4+ space/tab
+    indentation is only permitted when `allow_indented=True` (inside a list item).
+    Backtick fence info strings may not contain backticks.
     """
-    m = re.match(r"^((?: {0,3}>[ \t]?)*) {0,3}(`{3,}|~{3,})(.*)$", line)
+    indent_pat = r"[ \t]*" if allow_indented else r" {0,3}"
+    m = re.match(rf"^((?: {{0,3}}>[ \t]?)*)({indent_pat})(`{{3,}}|~{{3,}})(.*)$", line)
     if not m:
         return None
-    bq_raw, fence, info = m.group(1), m.group(2), m.group(3)
+    bq_raw, indent_str, fence, info = m.group(1), m.group(2), m.group(3), m.group(4)
     fence_char = fence[0]
     if fence_char == "`" and "`" in info:
         return None
     bq_depth = bq_raw.count(">")
     bq_re = r"(?: {0,3}>[ \t]?){" + str(bq_depth) + r"}" if bq_depth else ""
-    return bq_re, fence_char, len(fence)
+    is_indented = len(indent_str) >= 4 or "\t" in indent_str
+    return bq_re, fence_char, len(fence), is_indented
 
 
 def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
     """Split text into (fenced_blocks, prose_lines, stripped_lines_preserving_line_numbers).
 
     Closes any open blockquoted fence automatically when a line drops below its
-    blockquote prefix depth (per CommonMark container rules).
+    blockquote prefix depth (per CommonMark container rules). Supports fenced code
+    blocks nested inside list items (4+ spaces/tab indent while in a list) without
+    misclassifying top-level indented code blocks that begin with ``` or ~~~.
     """
     fenced_blocks: List[str] = []
     prose_lines: List[str] = []
@@ -232,7 +237,18 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
     bq_re = ""
     fence_char = ""
     fence_len = 0
+    fence_indented = False
     buf: List[str] = []
+
+    bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
+    indented_code_re = re.compile(r"^(?: {4,}|\t)")
+    atx_heading_re = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)")
+    thematic_break_re = re.compile(r"^ {0,3}(?:[-*_][ \t]*){3,}$")
+    list_item_re = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])\s+")
+    in_indented_code = False
+    in_list = False
+    prev_can_start_code = True
+    prev_bq = 0
 
     for line in text.splitlines():
         if in_fence and bq_re and not re.match(rf"^{bq_re}", line):
@@ -243,23 +259,64 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             bq_re = ""
             fence_char = ""
             fence_len = 0
+            fence_indented = False
+            in_indented_code = False
+            prev_can_start_code = True
 
         if not in_fence:
-            opened = _match_fence_open(line)
+            bq = m.group(0).count(">") if (m := bq_prefix_re.match(line)) else 0
+            unquoted_raw = bq_prefix_re.sub("", line)
+            if bq != prev_bq:
+                in_indented_code = False
+                in_list = False
+                prev_can_start_code = True
+                prev_bq = bq
+
+            if not unquoted_raw.strip():
+                prev_can_start_code = True
+                prose_lines.append(line)
+                stripped_lines.append(line)
+                continue
+
+            if indented_code_re.match(unquoted_raw):
+                if in_indented_code or (not in_list and prev_can_start_code):
+                    in_indented_code = True
+                    prev_can_start_code = False
+                    prose_lines.append(line)
+                    stripped_lines.append(line)
+                    continue
+                opened = _match_fence_open(line, allow_indented=True) if in_list else None
+            else:
+                in_indented_code = False
+                opened = _match_fence_open(line, allow_indented=False)
+
             if opened:
                 in_fence = True
-                bq_re, fence_char, fence_len = opened
+                bq_re, fence_char, fence_len, fence_indented = opened
                 buf = [line]
                 if prose_lines and prose_lines[-1] != "":
                     prose_lines.append("")
                 stripped_lines.append("")
             else:
+                if not indented_code_re.match(unquoted_raw):
+                    if list_item_re.match(unquoted_raw):
+                        in_list = True
+                        prev_can_start_code = False
+                    elif atx_heading_re.match(unquoted_raw) or thematic_break_re.match(unquoted_raw):
+                        in_list = False
+                        prev_can_start_code = True
+                    else:
+                        in_list = False
+                        prev_can_start_code = False
+                else:
+                    prev_can_start_code = False
                 prose_lines.append(line)
                 stripped_lines.append(line)
         else:
             buf.append(line)
             stripped_lines.append("")
-            close_re = rf"^{bq_re} {{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$"
+            close_indent = r"[ \t]*" if fence_indented else r" {0,3}"
+            close_re = rf"^{bq_re}{close_indent}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$"
             if re.match(close_re, line):
                 fenced_blocks.append("\n".join(buf))
                 buf = []
@@ -267,6 +324,9 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 bq_re = ""
                 fence_char = ""
                 fence_len = 0
+                fence_indented = False
+                in_indented_code = False
+                prev_can_start_code = True
 
     if in_fence and buf:
         fenced_blocks.append("\n".join(buf))
@@ -537,15 +597,19 @@ def check_optional_repo_docs(case_count: int, example_count: int = 0) -> List[st
             flags=re.DOTALL,
         )
         code_spans, cleaned_no_code = extract_and_mask_inline_code(cleaned)
+        repo_path_pattern = (
+            r"(?:(?:references|scripts|tests|\.github/workflows)/[a-zA-Z0-9._/-]+\.(?:md|py|yml)"
+            r"|\.shuorenhua\.example\.md|SKILL\.md)"
+        )
         repo_paths = set(
             re.findall(
-                r"(?<![/\w.-])((?:references|scripts|tests)/[a-zA-Z0-9._/-]+\.(?:md|py|yml))",
+                rf"(?<![/\w.-])({repo_path_pattern})",
                 cleaned_no_code,
             )
         )
         for span in code_spans:
             inner = span.strip("`").strip()
-            if re.fullmatch(r"(?:references|scripts|tests)/[a-zA-Z0-9._/-]+\.(?:md|py|yml)", inner):
+            if re.fullmatch(repo_path_pattern, inner):
                 repo_paths.add(inner)
         for rel_path in sorted(repo_paths):
             if not (ROOT / rel_path).is_file():
@@ -974,6 +1038,8 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             and delim_re.match(uline)
             and "|" in unquoted_lines[idx - 1]
             and not atx_heading_re.match(unquoted_lines[idx - 1])
+            and not list_item_re.match(unquoted_lines[idx - 1])
+            and not thematic_break_re.match(unquoted_lines[idx - 1])
             and not indented_code_re.match(unquoted_raw_lines[idx - 1])
             and _count_gfm_cells(unquoted_lines[idx - 1]) == _count_gfm_cells(uline)
         ):
@@ -986,6 +1052,8 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
                 and unquoted_lines[k].strip()
                 and "|" in unquoted_lines[k]
                 and not atx_heading_re.match(unquoted_lines[k])
+                and not list_item_re.match(unquoted_lines[k])
+                and not thematic_break_re.match(unquoted_lines[k])
                 and not indented_code_re.match(unquoted_raw_lines[k])
             ):
                 table_indices.add(k)
@@ -1070,6 +1138,8 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
                 or bq_prefixes[idx] != bq_prefixes[idx - 1]
                 or not unquoted_lines[idx - 1].strip()
                 or (idx - 1) in setext_underline_indices
+                or (idx - 1) in table_indices
+                or bool(thematic_break_re.match(unquoted_lines[idx - 1]))
                 or bool(re.match(r"^ {0,3}(?:#{1,6}\s+|[-*+]\s+)", unquoted_lines[idx - 1]))
             )
             lazy_continues = in_lazy_cont and step_delim == last_step_delim and step_num == last_step_num + 1
@@ -1540,6 +1610,43 @@ def run_self_test() -> List[str]:
     ]:
         errors.append(f"self-test 失败：表格紧跟含 `|` 的 ATX 标题解析异常：{tbl_atx!r}")
 
+    # 8o. List-indented fenced code, non-list indented code starting with ```, list item with pipe vs GFM table, and ordered steps after break/table
+    list_fence = extract_markdown_structures(
+        b"- item\n"
+        b"    ```bash\n"
+        b"    # NotHeading\n"
+        b"    `not_inline` [hidden](https://hidden.example.com) [TBD] <a id=\"hidden\"></a> {#hidden-md}\n"
+        b"    1. NotStep\n"
+        b"    ```\n"
+    )
+    if (
+        len(list_fence["fenced_code"]) != 1
+        or list_fence["headings"]
+        or list_fence["inline_code"]
+        or list_fence["link_targets"]
+        or list_fence["placeholders"]
+        or list_fence["explicit_ids"]
+        or list_fence["table_rows"]
+        or list_fence["ordered_steps"]
+    ):
+        errors.append(f"self-test 失败：列表内缩进围栏提取或隔离异常：{list_fence!r}")
+
+    indented_ticks = extract_markdown_structures(b"Intro\n\n    ```bash\n    echo hi\n    ```\n")
+    if indented_ticks["fenced_code"]:
+        errors.append(f"self-test 失败：非列表 4 空格缩进代码块被误判为围栏：{indented_ticks['fenced_code']!r}")
+
+    list_pipe_tbl = extract_markdown_structures(
+        b"- option A | option B\n--- | ---\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n- item | with pipe\n"
+    )
+    if list_pipe_tbl["table_rows"] != ["| A | B |", "| --- | --- |", "| 1 | 2 |"]:
+        errors.append(f"self-test 失败：含 `|` 的列表项被误判或吞入 GFM 表格：{list_pipe_tbl['table_rows']!r}")
+
+    steps_after = extract_markdown_structures(
+        b"***\n2. After break\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n3. After table\n"
+    )
+    if steps_after["ordered_steps"] != ["2. After break", "3. After table"]:
+        errors.append(f"self-test 失败：分隔线或表格后的有序步骤漏检：{steps_after['ordered_steps']!r}")
+
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
     if fixture_path.is_file():
@@ -1565,7 +1672,9 @@ def run_self_test() -> List[str]:
             "这不仅是一次简单的升级，更是通往高效运维的全新入口。".encode("utf-8"),
             "这次升级简化了运维配置。".encode("utf-8"),
         )
-        if compare_markdown_bytes(fix_bytes, fix_edited):
+        if fix_edited == fix_bytes:
+            errors.append("self-test 失败：tests/fixtures/structure.md 散文替换未生效")
+        elif compare_markdown_bytes(fix_bytes, fix_edited):
             errors.append("self-test 失败：tests/fixtures/structure.md 纯散文修改被误报")
 
     return errors
