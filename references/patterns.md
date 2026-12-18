@@ -4,6 +4,8 @@
 
 标有 `【弱单独信号】` 的条目单次出现不构成修改理由，须结合上下文和其他问题综合判断。
 
+**范围约束优先级**：本手册中所有涉及删整句、并句或重排的动作，在 `bounded` / `in-place` 模式下均服从 `SKILL.md` §2（不直接从正文删整句或跨句合并）。
+
 ---
 
 ## A. 铺垫代替陈述（Staging Instead of Stating）
@@ -78,7 +80,7 @@
 ### P10. 生造复合词与多余连字符（Forced Compounds & Hyphens）`【弱单独信号】`
 - **识别**：中文硬造名词串标签（“文稿-校对-发布一体化机制”）；英文在系动词后乱加连字符（`the process is well-documented`）。
 - **处理**：中文拆回自然动作（“在同一个页面完成写稿、校对和发布”）；英文遵循作者或出版物的体裁规范（`the process is well documented`）。
-- **保留**：固定专业术语（“端到端加密”、“数据驱动测试”）与前置定语必要的连字符（`a well-documented process`）。
+- **保留**：固定专业术语（“端到端加密”、“数据驱动测试”）、词典固有连字符复合词与前置定语必要的连字符（`a well-documented process`）。
 
 ### P11. 不必要的被动与缺主语（Passive Voice & Missing Subjects）`【弱单独信号】`
 - **识别**：施事者明确、却用被动语态回避责任或制造官僚腔（尤其在道歉、退款、失误说明中）。
@@ -115,11 +117,11 @@
 - **保留**：交代真实原因、目的或具体结果的后半句（“页面提供全文搜索，方便读者按术语定位原文”），并区分“读者/观众的解读”与“创作者的意图”。
 
 ### P16. 宣传册腔调（Sales Language）
-- **识别**：“堪称……梦想天堂”、“一站式极致体验”、“breathtaking”、“nestled in the heart of”、“groundbreaking”、“must-visit”。
-- **处理**：替换为原文已提供的客观特征；没有参数时不造参数。保留作者的主观评价为评价，不要改写成实测结论；保留商业推介所需的真实热情、优惠信息与行动号召（CTA），除非用户开启“写平实”模式。
+- **识别**：旅游/软文套话与无事实依据的空洞吹捧（“堪称……梦想天堂”、“breathtaking”、“nestled in the heart of”、“must-visit”）。
+- **处理**：默认改稿下，将上述旅游/软文套话替换为原文已提供的客观特征；没有参数时不造参数。保留作者的主观评价为评价，不要改写成实测结论。**产品/商业推介中的真实热情、纯程度夸饰（如“全新”“极致”“完美融合”）、营销口号、优惠信息与行动号召（CTA）默认保留，仅在用户明确开启“写平实 / 去营销味”模式时才降调或删除**（报道中转述他方宣传语则保留归属、不代为降调）。
 
 ### P17. 空洞借权威（Borrowed Authority）
-- **处理**：区分合理的履历/信用背书与空洞借威。原文已有实名信源或实测数据时，直接用实测数据替代泛称（`Experts say our bill is confusing. In our test, 7 of 10 missed the due date.` → `We asked ten people to read our invoice. Seven missed the due date.`）。若原文只有无出处的“研究表明/专家认为”且带有实质论断，**既不编造机构名，也不删掉归因把观点变成既定事实**；保留归因边界，必要时在正文外提示补充来源。若整句既无出处又无任何实质论断（如 `Experts agree that good design matters.`），可直接按空话删除。个人简介中的真实发表媒体与订阅数（如 `Financial Times`, `80,000 subscribers`）保留。
+- **处理**：区分合理的履历/信用背书与空洞借威。原文已有实名信源或实测数据时，直接用实测数据替代泛称（`Experts say our invoice is confusing. When we asked ten people to read it, seven missed the due date.` → `We asked ten people to read our invoice. Seven missed the due date.`）。若原文只有无出处的“研究表明/专家认为”且带有实质论断，**既不编造机构名，也不删掉归因把观点变成既定事实**；保留归因边界，必要时在正文外提示补充来源。若整句既无出处又无任何实质论断（如 `Experts agree that good design matters.`），按空话处理（默认改稿可直接删；受 `bounded` / `in-place` 范围限制时按 `SKILL.md` §2 处理）。个人简介中的真实发表媒体与订阅数（如 `Financial Times`, `80,000 subscribers`）保留。
 
 ### P18. 回避简单系动词与同一对象连换大词（Avoiding is/are/has & Synonym Drift）
 - **识别**：把简单的“是/有”硬拉长成“作为……而存在”、“坐拥/设有/具备……”、“serves as / stands as / boasts / features”；或在同一段里把同一个模块无故连换“检索组件→知识底座→认知引擎”几个大词。
@@ -131,7 +133,7 @@
 
 ### P19. 装饰性粗体与伪清单标签（Bold as Decoration & Pseudo-Lists）
 - **识别**：每个条目机械加粗普通名词，或出现“**搜索**：搜索现在支持按发票号查询”这类复读标签，或把连贯经过硬拆成“- **核心痛点维度**：…… - **治理闭环落地**：……”。
-- **处理**：去掉机械加粗与空洞标签；把连贯叙述或只剩一两句的复读标签列表并回自然段落。
+- **处理**：去掉机械加粗与空洞标签，并避免顺手删掉括号补充、对比信息或原有列表项；把连贯叙述或只剩一两句的复读标签列表并回自然段落。
 - **保留**：新手需要的术语定义、操作步骤、API 参数表、独立原则、关键警告，以及长文中真正帮助跳读和对比选项的视觉锚点。
 
 ### P20. 装饰性/卖关子标题与多余 Emoji（Decorative Headings）

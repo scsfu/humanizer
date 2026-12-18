@@ -23,7 +23,7 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 
 1. **Strict Priority Order**: `Hard constraints (facts / quotes / code / safety) > Explicit user instruction > Writing samples & .shuorenhua.md > 32 checkpoints (P1–P32)`. Pattern matches are clues, never overrides.
 2. **Zero Fabrication by Default**: Never add numbers, dates, names, sources, or anecdotes missing from the input. Preserve negation scope, conditions, tense, completion status, and the author's judgment strength.
-3. **Structure & Code Protection**: Code/config/log/command fences (both ```` ``` ```` and `~~~`), inline code, paths, URLs, YAML frontmatter, table cells, explicit IDs, direct quotes, and local Markdown headings/anchors stay intact by default.
+3. **Structure & Code Protection**: Code/config/log/command fences (```` ``` ````, ````` ```` `````, and `~~~`), inline code, paths, URLs, YAML frontmatter, table cells, ordered steps, explicit IDs, direct quotes, and local Markdown headings/anchors stay intact by default.
 4. **Anti-Over-Editing Guardrails**: Every edit goes through a read-aloud check and a two-way fact check to prevent common rewriting artifacts—choppy fake-casual fragments, forced filler phrases, newly invented closing morals, or imagined reader reactions.
 
 ## Five Modes
@@ -33,12 +33,13 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 | **Default Edit** | humanize / polish / remove AI tone | Edits only affected parts; processes long docs section-by-section without collapsing into a summary; returns clean text unchanged if no issues exist. |
 | **Review Only** | review only / annotate without rewriting | Flags vague claims, missing sources, contradictions, and wordiness with concrete fix directions—no full rewrite, no file changes. |
 | **Draft from Notes** | draft from bullet points / minutes / `git diff` | Scales length strictly to source material; reports only observed facts and marks required missing fields as `[待补：...]`. |
-| **Plain / De-hype** | tone down marketing / write plainly | Opt-in only. Strips empty hype and superlatives while keeping verifiable claims, rankings, guarantees, metrics, and author arguments. |
-| **Grouped Revision List** | revision list / annotated edits / replace jargon | Classifies jargon density, lists protected `不动：` terms, groups edits into **Needs Approval (`【猜的】`)** and **Safe Edits (`【等义】/【删除】/【校对】`)**, and supports per-item undo. |
+| **Plain / De-hype** | tone down marketing / write plainly | Opt-in only. Strips empty hype and superlatives while keeping verifiable claims, rankings, guarantees, effect magnitudes, metrics, fact-backed degree, and author arguments/criticism. |
+| **Grouped Revision List** | revision list / annotated edits / replace jargon | Classifies jargon/AI-template density, lists protected `不动：` terms, groups edits into **Needs Approval (`【猜的】`)** and **Safe Edits (`【等义】/【删除】/【校对】`, plus `【降调】` when combined with Plain mode)**, and supports per-item undo. |
 
-**Scope & Disk-Write Controls**:
-- Supports `structural` (free restructuring), `bounded` (keep sentence/paragraph boundaries), and `in-place` (edit strictly within existing sentences).
-- Local files are modified on disk only when the user's verb explicitly requests writing back; review or revision-list requests leave files untouched by default.
+**Scope, Intensity, Source Policy & Disk-Write Controls**:
+- **Scope & Intensity**: Supports `structural` (free restructuring), `bounded` (keep sentence/paragraph boundaries), and `in-place` (edit strictly within existing sentences), plus legacy intensity flags `minimal` / `standard` / `aggressive` (adjusts intensity without changing scope).
+- **Unsourced-Claim Policy**: Keeps attribution intact by default and flags missing sources outside the body when needed; also supports `rewrite-safe` (remove unsourced claims), `audit-only` (keep claims and flag gaps while still editing the rest of the text), and `rewrite-with-placeholder` (insert a source placeholder without fabricating citations).
+- **Disk-Write Guard**: Local files are modified on disk only when the user's verb explicitly requests writing back; review or revision-list requests leave files untouched by default.
 
 ## 32 Checkpoints (`P1`–`P32`)
 
@@ -82,25 +83,49 @@ git clone https://github.com/scsfu/humanizer.git .claude/skills/humanizer
 
 ## Project Preferences (`.shuorenhua.md`)
 
-Copy [`.shuorenhua.example.md`](.shuorenhua.example.md) to `.shuorenhua.md` in your project root to define:
-- `## 不动` — brand names, domain terms, and metric definitions kept verbatim.
-- `## 必改` — project-banned buzzwords or fixed replacements.
-- `## 语感样本` — 2–3 short passages representing your tone (used strictly for rhythm and register, never for facts).
+Copy [`.shuorenhua.example.md`](.shuorenhua.example.md) to `.shuorenhua.md` in your project root (keep the three Chinese section headings verbatim so the skill matches them reliably; entries underneath can be in English or Chinese):
+- `## 不动` (*Keep Verbatim*) — brand names, domain terms, and metric definitions preserved word-for-word.
+- `## 必改` (*Always Replace*) — project-banned buzzwords or fixed replacements.
+- `## 语感样本` (*Voice Samples*) — 2–3 short passages representing your tone (used strictly for rhythm and register, never for facts).
 
-## Repository Layout
+## Repository Layout & Validation
 
 ```text
 humanizer/
-├── SKILL.md                    # Core skill instructions, priority rules, mode routing, P1–P32 index
+├── SKILL.md                       # Core skill instructions, priority rules, mode routing, P1–P32 index
 ├── references/
-│   ├── patterns.md             # Full P1–P32 reference with bilingual examples and keep-boundaries
-│   ├── editing-guide.md        # Edge-case guardrails, informal voice protection, drafting rules
-│   ├── revision-mode.md        # Grouped revision list format, disk-write protocol, undo commands
-│   └── examples.md             # 7 calibrated editing scenarios and counterexamples
-├── .shuorenhua.example.md      # Project preference template
-├── README.md                   # Simplified Chinese README
-├── README.en.md                # English README
-└── LICENSE                     # MIT License
+│   ├── patterns.md                # Full P1–P32 reference with bilingual examples and keep-boundaries
+│   ├── editing-guide.md           # Edge-case guardrails, informal voice protection, drafting rules
+│   ├── revision-mode.md           # Grouped revision list format, disk-write protocol, undo commands
+│   └── examples.md                # 7 calibrated editing scenarios and counterexamples
+├── scripts/
+│   └── validate_skill.py          # Zero-dependency validator (P1–P32 parity, refs, leaks, 11 Markdown guards)
+├── tests/
+│   ├── cases.md                   # 18 bilingual behavioral regression cases
+│   └── fixtures/
+│       └── structure.md           # Multi-element Markdown preservation fixture
+├── .github/
+│   └── workflows/
+│       └── validate.yml           # GitHub Actions CI workflow
+├── .shuorenhua.example.md         # Project preference template
+├── README.md                      # Simplified Chinese README
+├── README.en.md                   # English README
+└── LICENSE                        # MIT License
+```
+
+### Local Validation & Regression Checks
+
+Run the zero-dependency validator after editing skill files or before pushing:
+
+```bash
+# Validate skill structure, P1–P32 parity, cross-references, paths, and zero runtime tool leaks
+python3 scripts/validate_skill.py
+
+# Run built-in self-tests (including all 11 protected Markdown structure checks)
+python3 scripts/validate_skill.py --self-test
+
+# Verify protected Markdown elements are preserved before/after editing a local file
+python3 scripts/validate_skill.py --check-markdown <before.md> <after.md>
 ```
 
 ## Credits & License
