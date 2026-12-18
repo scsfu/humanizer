@@ -76,7 +76,9 @@ def _strip_yaml_scalar(value: str) -> str:
         i = 1
         while i < len(value):
             if quote == '"' and value[i] == "\\" and i + 1 < len(value):
-                out.append(value[i : i + 2])
+                nxt = value[i + 1]
+                esc_map = {'"': '"', "\\": "\\", "n": "\n", "r": "\r", "t": "\t", "/": "/"}
+                out.append(esc_map.get(nxt, value[i : i + 2]))
                 i += 2
                 continue
             if quote == "'" and value[i] == "'" and i + 1 < len(value) and value[i + 1] == "'":
@@ -297,9 +299,10 @@ def check_patterns_and_weak_signals(skill_text: str, patterns_text: str) -> List
     skill_weak: Set[int] = set()
     for segment in re.split(r"[｜|\n]", sec4):
         if "(弱单独信号)" in segment:
-            m = re.search(r"\bP(\d+)\.", segment)
-            if m:
-                skill_weak.add(int(m.group(1)))
+            prefix = segment.split("(弱单独信号)", 1)[0]
+            nums = re.findall(r"\bP(\d+)\.", prefix)
+            if nums:
+                skill_weak.add(int(nums[-1]))
     if skill_weak != EXPECTED_WEAK_SIGNALS:
         errors.append(
             f"SKILL.md §4 弱单独信号不匹配：期望 {sorted(EXPECTED_WEAK_SIGNALS)}，实际 {sorted(skill_weak)}"
@@ -341,10 +344,10 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
             if int(num_str) not in top_set:
                 errors.append(f"{src} 引用了不存在的章节：{target} §{num_str}")
 
-    # Supports `SKILL.md §1`, `SKILL.md §1–§2`, `SKILL.md §1, §2`, `SKILL.md §1、§2`
+    # Supports `SKILL.md §1`, `SKILL.md §1–§2`, `SKILL.md §1, §2`, `SKILL.md §1 与 §2`
     cross_re = re.compile(
         r"`?(SKILL\.md|references/[a-zA-Z0-9._-]+\.md)`?\s*"
-        r"(§\d+(?:\.\d+)?(?:\s*(?:[–-]|[,，、/])\s*§\d+(?:\.\d+)?)*)"
+        r"(§\d+(?:\.\d+)?(?:\s*(?:[–-]|[,，、/]|(?:与|和|and))\s*§\d+(?:\.\d+)?)*)"
     )
 
     for rel, txt in files_map.items():
@@ -495,7 +498,11 @@ def validate_repo() -> List[str]:
     _, fm_errors = parse_frontmatter(files_map["SKILL.md"])
     errors.extend(fm_errors)
     errors.extend(check_patterns_and_weak_signals(files_map["SKILL.md"], files_map["references/patterns.md"]))
-    errors.extend(check_cross_refs_and_paths(files_map))
+    xref_files = dict(files_map)
+    cases_p = ROOT / "tests/cases.md"
+    if cases_p.is_file():
+        xref_files["tests/cases.md"] = cases_p.read_text(encoding="utf-8")
+    errors.extend(check_cross_refs_and_paths(xref_files))
     leak_files = dict(files_map)
     for extra_rel in ("tests/cases.md", "tests/fixtures/structure.md", ".shuorenhua.example.md"):
         extra_p = ROOT / extra_rel
@@ -586,6 +593,14 @@ def _extract_inline_links(text: str) -> List[str]:
     while i < n:
         ch = text[i]
         if ch == "[" or (ch == "!" and i + 1 < n and text[i + 1] == "["):
+            bs_count = 0
+            k = i - 1
+            while k >= 0 and text[k] == "\\":
+                bs_count += 1
+                k -= 1
+            if bs_count % 2 == 1:
+                i += 1
+                continue
             start = i + 1 if ch == "!" else i
             j = start + 1
             b_depth = 1
@@ -660,13 +675,17 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
 def extract_explicit_ids(prose_no_code: str) -> List[str]:
     """Extract HTML id attributes (excluding data-id/custom-id) and Markdown `{#id}` anchors."""
     ids: List[str] = []
-    html_id_re = re.compile(
-        r"<[a-zA-Z][^>]*?(?<![a-zA-Z0-9_-])id\s*=\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s\"'=<>`]+))"
+    tag_re = re.compile(r"<[a-zA-Z][a-zA-Z0-9:-]*(\s+(?:\"[^\"]*\"|'[^']*'|[^>'\"])*)?>")
+    attr_re = re.compile(
+        r"(?<![a-zA-Z0-9_-])([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`]+))"
     )
-    for m in html_id_re.finditer(prose_no_code):
-        val = m.group(1) or m.group(2) or m.group(3)
-        if val:
-            ids.append(val)
+    for tag_m in tag_re.finditer(prose_no_code):
+        attr_str = tag_m.group(1) or ""
+        for am in attr_re.finditer(attr_str):
+            if am.group(1).lower() == "id":
+                val = am.group(2) or am.group(3) or am.group(4)
+                if val:
+                    ids.append(val)
 
     for m in re.finditer(r"\{#([a-zA-Z0-9_.:-]+)\}", prose_no_code):
         ids.append(m.group(1))
@@ -704,7 +723,7 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
 
     # Detect both standard pipe-bordered rows and GFM pipe-less tables
     table_indices: Set[int] = set()
-    delim_re = re.compile(r"^\s*\|?\s*:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+\s*\|?\s*$")
+    delim_re = re.compile(r"^\s*\|?\s*:?-{1,}:?(?:\s*\|\s*:?-{1,}:?)+\s*\|?\s*$")
     for idx, line in enumerate(prose_lines):
         if re.match(r"^\s*\|.*\|\s*$", line):
             table_indices.add(idx)
@@ -885,9 +904,29 @@ def run_self_test() -> List[str]:
     if sq_errs or sq_meta.get("description") != "It's great":
         errors.append(f"self-test 失败：YAML 单引号转义解析异常：{sq_errs!r}, {sq_meta!r}")
 
-    pipeless_tbl = extract_markdown_structures(b"col1 | col2\n--- | ---\na | b\n")["table_rows"]
-    if pipeless_tbl != ["col1 | col2", "--- | ---", "a | b"]:
+    pipeless_tbl = extract_markdown_structures(b"col1 | col2\n- | -\na | b\n")["table_rows"]
+    if pipeless_tbl != ["col1 | col2", "- | -", "a | b"]:
         errors.append(f"self-test 失败：无外框 GFM 表格提取异常：{pipeless_tbl!r}")
+
+    # 8c. Escaped link brackets, quoted HTML attr shadowing id=, YAML double-quote escapes, and `与` cross-refs
+    esc_links = extract_link_targets(r"Literal \[not a link](https://example.com/no) and [ok](https://example.com/yes)")
+    if esc_links != ["https://example.com/yes"]:
+        errors.append(f"self-test 失败：转义方括号链接误提：{esc_links!r}")
+
+    shadow_ids = extract_explicit_ids('<a title="id=fake" id="real"></a>')
+    if shadow_ids != ["real"]:
+        errors.append(f"self-test 失败：HTML 属性值内 id= 遮蔽真实 id：{shadow_ids!r}")
+
+    dq_meta, dq_errs = parse_frontmatter('---\nname: humanizer\ndescription: "Say \\\"hi\\\""\nlicense: MIT\n---\n')
+    if dq_errs or dq_meta.get("description") != 'Say "hi"':
+        errors.append(f"self-test 失败：YAML 双引号反转义异常：{dq_errs!r}, {dq_meta!r}")
+
+    conj_errs = check_cross_refs_and_paths({
+        "SKILL.md": "## 1. A\n## 2. B\n",
+        "references/patterns.md": "## 1. X\n详见 `SKILL.md` §1 与 §2。\n",
+    })
+    if conj_errs:
+        errors.append(f"self-test 失败：跨文件引用连接词 `与` 误报：{conj_errs!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"

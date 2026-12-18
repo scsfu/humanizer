@@ -32,7 +32,7 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 | :--- | :--- | :--- |
 | **Default Edit** | humanize / polish / remove AI tone / aggressive cleanup | Edits only affected parts; processes long docs section-by-section without collapsing into a summary; returns clean text unchanged if no issues exist. |
 | **Review Only** | review only / annotate without rewriting | Flags vague claims, missing sources, contradictions, and wordiness with concrete fix directions—no full rewrite, no file changes. |
-| **Draft from Notes** | draft from bullet points / minutes / `git diff` | Scales length strictly to source material; reports only observed facts and marks required missing fields as `[待补：...]`. |
+| **Draft from Notes** | draft from bullet points / minutes / `git diff` | Scales length strictly to source material; reports only observed facts and marks required missing fields as `[待补：...]` (or `[TBD]` in English drafts). |
 | **Plain / De-hype** | tone down marketing / write plainly | Opt-in only. Strips empty hype and superlatives while keeping verifiable claims, rankings, guarantees, effect magnitudes, metrics, fact-backed degree, and author arguments/criticism. |
 | **Grouped Revision List** | revision list / annotated edits / replace jargon | Classifies jargon/AI-template density, lists protected `不动：` terms, groups edits into **Needs Approval (`【猜的】`)** and **Safe Edits (`【等义】/【删除】/【校对】`, plus `【降调】` when combined with Plain mode)**, and supports per-item undo. |
 

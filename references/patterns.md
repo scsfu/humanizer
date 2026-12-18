@@ -28,7 +28,7 @@
 - **识别**：“归根结底真正重要的是……”、“X 是 Y 的货币/语言/底色”、“At its core”、“what really matters”、“the deeper issue”、“the currency of”、“the architecture of”、“a quiet revolution”。
 - **处理**：落回原文具体的事实或判断；比喻含义不清时，不要替作者猜新论点，也不编造原文没有的人称与场景。
 - **改前**：Trust is the currency of remote work. At its core, it's about keeping commitments across time zones.
-- **改后**：Remote work depends on keeping commitments across time zones.
+- **改后**：Trust in remote work comes down to keeping commitments across time zones.
 - **保留**：被引用或分析的格言，以及确实帮助理解陌生概念的恰当比喻。
 
 ### P4. 起跑式铺垫与悬空指代（Staged Run-up & "the part" Stand-ins）
@@ -66,8 +66,8 @@
 ### P8. 万能破折号连接（Dashes as the Universal Connector）`【弱单独信号】`
 - **识别**：高频使用破折号（`——` / `—` / `--`）替代逗号、句号、冒号或连词，甚至一句连插多个破折号。判断密度时按“插入处”算，中文成对 `——插入——` 计为一处。
 - **处理**：改为逗号、句号、冒号或明确连词，让逻辑关系直接落地。
-- **改前**：The policy — announced without warning — affects thousands of workers — and it takes effect today.
-- **改后**：The policy, announced without warning, takes effect today and affects thousands of workers.
+- **改前**：The policy — announced overnight — affects thousands of workers — and it takes effect today.
+- **改后**：The policy, announced overnight, takes effect today and affects thousands of workers.
 - **保留**：有意的停顿或转折（“我们只改了标题——正文和附件都没动” / `"I was going to say yes — then I saw the deposit."`）、作者样本习惯、直接引文，以及代码、命令、路径、URL、数值范围与固定记号（`20–25 °C`、`7–2`、`pp. 12–18`）。
 
 ### P9. 限定词堆叠（Stacked Qualifiers）`【弱单独信号】`
@@ -107,7 +107,11 @@
 - **保留**：真实奖项、计划、结果、作者明确判断，以及作者亲述的具体经历（`"On Tuesday I used those three minutes to ring my dad back. He was still at the post office."`）。
 
 ### P14. 模糊关联（Vague Association）
-- **处理**：原文已交代具体角色或动作时直接写明（“他与该乐团关系密切，具体负责票务”→“他负责该乐团的票务”）；原文未交代时保持原概括度，**不猜测职位或关系**；统计/研究中的“相关性”属精确结论，不可改成因果。
+- **识别**：用含糊的关系词掩盖具体角色或动作（“与……关系密切/有关联”、`associated with`、`connected to`、`linked to`、`involved in`）。
+- **处理**：原文已交代具体角色或动作时直接写明；原文未交代时保持原概括度，**不猜测职位或关系**。
+- **改前**：I was involved in the family bakery from the age of ten, with responsibility for folding boxes. / 他与该乐团关系密切，具体负责票务。
+- **改后**：At ten, I folded boxes in the family bakery. / 他负责该乐团的票务。
+- **保留**：原文未交代具体角色的客观陈述（“他与该乐团有关联，具体角色尚不清楚”），以及统计/研究中的“相关性”结论（不可改成因果）。
 
 ### P15. 句尾浅层分词与“彰显了”尾巴（Shallow -ing Phrases & “彰显了” Tails）
 - **识别**：句尾挂一段没有新信息的抽象赞美（“彰显了/体现了……不懈追求”、“为……奠定了坚实基础”、`highlighting / underscoring / showcasing / symbolizing / reflecting its commitment to...`）。
@@ -121,11 +125,14 @@
 - **处理**：默认改稿下，将上述旅游/软文套话替换为原文已提供的客观特征；没有参数时不造参数。保留作者的主观评价为评价，不要改写成实测结论。**产品/商业推介中的真实热情、纯程度夸饰（如“全新”“极致”“完美融合”）、营销口号、优惠信息与行动号召（CTA）默认保留，仅在用户明确开启“写平实 / 去营销味”模式时才降调或删除**（保留项见 `SKILL.md` §2；报道中转述他方宣传语则保留归属、不代为降调）。
 
 ### P17. 空洞借权威（Borrowed Authority）
-- **处理**：区分合理的履历/信用背书与空洞借威。原文已有实名信源或实测数据时，直接用实测数据替代泛称（`Experts say our invoice is confusing. When we asked ten people to read it, seven missed the due date.` → `We asked ten people to read our invoice. Seven missed the due date.`）。若原文只有无出处的“研究表明/专家认为”且带有实质论断，**既不编造机构名，也不删掉归因把观点变成既定事实**；保留归因边界，必要时在正文外提示补充来源。若整句既无出处又无任何实质论断（如 `Experts agree that good design matters.`），按空话处理（默认改稿可直接删；受 `bounded` / `in-place` 范围限制时按 `SKILL.md` §2 处理）。个人简介中的真实发表媒体与订阅数（如 `Financial Times`, `80,000 subscribers`）保留。
+- **处理**：区分合理的履历/信用背书与空洞借威（如用“研究表明/专家认为”或仅罗列一串媒体名代替具体论据与报道内容）。原文已有实名信源或实测数据时，直接用实测数据替代泛称（`Experts say our invoice is confusing. When we asked ten people to read it, seven missed the due date.` → `We asked ten people to read our invoice. Seven missed the due date.`）。若原文只有无出处的“研究表明/专家认为”且带有实质论断，**既不编造机构名，也不删掉归因把观点变成既定事实**；保留归因边界，必要时在正文外提示补充来源。若整句既无出处又无任何实质论断（如 `Experts agree that good design matters.`），按空话处理（默认改稿可直接删；受 `bounded` / `in-place` 范围限制时按 `SKILL.md` §2 处理）。个人简介中的真实发表媒体与订阅数（如 `Financial Times`, `80,000 subscribers`）保留。
 
 ### P18. 回避简单系动词与同一对象连换大词（Avoiding is/are/has & Synonym Drift）
 - **识别**：把简单的“是/有”硬拉长成“作为……而存在”、“坐拥/设有/具备……”、“serves as / stands as / boasts / features”；或在同一段里把同一个模块无故连换“检索组件→知识底座→认知引擎”几个大词。
-- **处理**：改回平实的“是/有”或 `is / has`，并把同一对象统一回最清楚的原称呼；同时严格保留数量、比较与范围限定（“超过”≠“等于”，“可以提供”≠“已提供”），保留表达临时角色/服务的动词，以及作者刻意区分的不同概念名。
+- **处理**：改回平实的“是/有”或 `is / has`，并把同一对象统一回最清楚的原称呼。
+- **改前**：该工具作为本地索引引擎而存在，坐拥全文搜索能力。这个知识底座支持增量更新。
+- **改后**：这个工具是本地索引工具，支持全文搜索和增量更新。
+- **保留**：数量、比较与范围限定（“超过”≠“等于”，“可以提供”≠“已提供”）、表达临时角色/服务的动词（如 `serves as the fallback host`），以及作者刻意区分的不同概念名。
 
 ---
 
@@ -166,7 +173,7 @@
 
 ### P25. 编辑过程与版面/文档自指（Meta-narration & Layout Self-reference）`【弱单独信号】`
 - **识别**：正文中残留的写作过程自白（“这一段是刚补充的说明”、“The table below was compiled from...”、“was added to replace...”），以及文档对自身版面或组织结构的冗余自指（如“下表从三个维度展示了……”、对显而易见的排版布局多作解说）。
-- **处理**：删除过程自白与冗余版面自指，直接呈现内容。保留方法复现所需说明、读者无法自行推断的表格约定（如“空白表示未公开定价，0 表示免费”），以及变更日志/迁移指南中的前后差异。
+- **处理**：删除过程自白与冗余版面自指，直接呈现内容。保留方法复现所需说明、读者无法自行推断的表格约定（如“空白表示未公开定价，0 表示免费”），以及变更日志、迁移指南或设计决策中的前后差异。
 
 ---
 
@@ -189,7 +196,7 @@
 
 ### P29. 中文：空泛四字词排比
 - **改前**：该方案稳定可靠、快速响应、易于维护。
-- **改后**：这套方案运行稳定可靠、响应快，也方便维护。
+- **改后**：这套方案稳定可靠、响应快，也方便维护。
 - **保留**：承载独立信息的四字约束（“数量不变、顺序不变、权限不变”）；不把汉语四字节奏本身当错误，不凭空补指标，也不把具体名词换成外延更宽或更窄的近义词。
 
 ### P30. 中文：“随着……的发展”万能背景
