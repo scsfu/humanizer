@@ -248,6 +248,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
     in_indented_code = False
     in_list = False
     prev_can_start_code = True
+    prev_blank = True
     prev_bq = 0
 
     for line in text.splitlines():
@@ -262,6 +263,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             fence_indented = False
             in_indented_code = False
             prev_can_start_code = True
+            prev_blank = True
 
         if not in_fence:
             bq = m.group(0).count(">") if (m := bq_prefix_re.match(line)) else 0
@@ -270,10 +272,12 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 in_indented_code = False
                 in_list = False
                 prev_can_start_code = True
+                prev_blank = True
                 prev_bq = bq
 
             if not unquoted_raw.strip():
                 prev_can_start_code = True
+                prev_blank = True
                 prose_lines.append(line)
                 stripped_lines.append(line)
                 continue
@@ -282,6 +286,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 if in_indented_code or (not in_list and prev_can_start_code):
                     in_indented_code = True
                     prev_can_start_code = False
+                    prev_blank = False
                     prose_lines.append(line)
                     stripped_lines.append(line)
                     continue
@@ -297,6 +302,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 if prose_lines and prose_lines[-1] != "":
                     prose_lines.append("")
                 stripped_lines.append("")
+                prev_blank = False
             else:
                 if not indented_code_re.match(unquoted_raw):
                     if list_item_re.match(unquoted_raw):
@@ -305,11 +311,15 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                     elif atx_heading_re.match(unquoted_raw) or thematic_break_re.match(unquoted_raw):
                         in_list = False
                         prev_can_start_code = True
+                    elif in_list and (unquoted_raw.startswith(" ") or not prev_blank):
+                        in_list = True
+                        prev_can_start_code = False
                     else:
                         in_list = False
                         prev_can_start_code = False
                 else:
                     prev_can_start_code = False
+                prev_blank = False
                 prose_lines.append(line)
                 stripped_lines.append(line)
         else:
@@ -327,6 +337,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 fence_indented = False
                 in_indented_code = False
                 prev_can_start_code = True
+                prev_blank = False
 
     if in_fence and buf:
         fenced_blocks.append("\n".join(buf))
@@ -978,6 +989,7 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     in_indented_code = False
     in_list = False
     prev_can_start_code = True
+    prev_blank = True
     prev_bq = 0
     for idx, raw_ln in enumerate(prose_lines):
         bq = m.group(0).count(">") if (m := bq_prefix_re.match(raw_ln)) else 0
@@ -986,15 +998,18 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             in_indented_code = False
             in_list = False
             prev_can_start_code = True
+            prev_blank = True
             prev_bq = bq
         if not unquoted_raw.strip():
             prev_can_start_code = True
+            prev_blank = True
             continue
         if indented_code_re.match(unquoted_raw):
             if in_indented_code or (not in_list and prev_can_start_code):
                 indented_code_indices.add(idx)
                 in_indented_code = True
             prev_can_start_code = False
+            prev_blank = False
         else:
             in_indented_code = False
             if list_item_re.match(unquoted_raw):
@@ -1003,9 +1018,13 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             elif atx_heading_re.match(unquoted_raw) or thematic_break_re.match(unquoted_raw):
                 in_list = False
                 prev_can_start_code = True
+            elif in_list and (unquoted_raw.startswith(" ") or not prev_blank):
+                in_list = True
+                prev_can_start_code = False
             else:
                 in_list = False
                 prev_can_start_code = False
+            prev_blank = False
 
     prose = "\n".join("" if idx in indented_code_indices else ln for idx, ln in enumerate(prose_lines))
     inline_code, prose_no_code = extract_and_mask_inline_code(prose)
@@ -1647,11 +1666,42 @@ def run_self_test() -> List[str]:
     if steps_after["ordered_steps"] != ["2. After break", "3. After table"]:
         errors.append(f"self-test 失败：分隔线或表格后的有序步骤漏检：{steps_after['ordered_steps']!r}")
 
+    # 8p. List-indented fenced code after 1-3 space or lazy continuation lines
+    list_cont_fence = extract_markdown_structures(
+        b"- item\n"
+        b"  continuation line\n"
+        b"    ```bash\n"
+        b"    # NotHeading\n"
+        b"    `not_inline` [TBD: hidden]\n"
+        b"    ```\n"
+        b"- second item\n"
+        b"lazy continuation\n"
+        b"    ~~~yaml\n"
+        b"    key: value\n"
+        b"    ~~~\n"
+    )
+    if (
+        len(list_cont_fence["fenced_code"]) != 2
+        or list_cont_fence["headings"]
+        or list_cont_fence["inline_code"]
+        or list_cont_fence["placeholders"]
+    ):
+        errors.append(f"self-test 失败：列表续行后缩进围栏代码块漏检或泄漏：{list_cont_fence!r}")
+
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
     if fixture_path.is_file():
         fix_bytes = fixture_path.read_bytes()
         fix_struct = extract_markdown_structures(fix_bytes)
+        if (
+            "`not_inline`" in fix_struct["inline_code"]
+            or "[TBD: ignored]" in fix_struct["placeholders"]
+            or "[TBD: inside-list-fence]" in fix_struct["placeholders"]
+        ):
+            errors.append(
+                f"self-test 失败：tests/fixtures/structure.md 缩进/嵌套代码块内容泄漏到外层提取器："
+                f"inline={fix_struct['inline_code']!r}, placeholders={fix_struct['placeholders']!r}"
+            )
         non_empty_keys = (
             "line_endings",
             "trailing_newline",

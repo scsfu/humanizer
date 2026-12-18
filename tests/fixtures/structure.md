@@ -83,6 +83,8 @@ Setext 小节
 1) 括号编号步骤一
 2) 括号编号步骤二
 
+独立缩进代码块前段落。
+
     standalone indented code (`not_inline`, [TBD: ignored])
 
 | 模块 | 负责人 |
