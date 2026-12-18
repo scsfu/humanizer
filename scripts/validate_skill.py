@@ -238,6 +238,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
     fence_char = ""
     fence_len = 0
     fence_indent_cols = 0
+    fence_min_close_col = 0
     buf: List[str] = []
 
     bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
@@ -247,6 +248,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
     list_item_re = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])\s+")
     in_indented_code = False
     in_list = False
+    list_content_col = 0
     prev_can_start_code = True
     prev_blank = True
     prev_bq = 0
@@ -261,6 +263,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             fence_char = ""
             fence_len = 0
             fence_indent_cols = 0
+            fence_min_close_col = 0
             in_indented_code = False
             prev_can_start_code = True
             prev_blank = True
@@ -271,6 +274,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             if bq != prev_bq:
                 in_indented_code = False
                 in_list = False
+                list_content_col = 0
                 prev_can_start_code = True
                 prev_blank = True
                 prev_bq = bq
@@ -298,6 +302,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             if opened:
                 in_fence = True
                 bq_re, fence_char, fence_len, fence_indent_cols = opened
+                fence_min_close_col = max(list_content_col, fence_indent_cols - 3) if fence_indent_cols >= 4 else 0
                 buf = [line]
                 if prose_lines and prose_lines[-1] != "":
                     prose_lines.append("")
@@ -305,17 +310,20 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 prev_blank = False
             else:
                 if not indented_code_re.match(unquoted_raw):
-                    if list_item_re.match(unquoted_raw):
+                    if m_list := list_item_re.match(unquoted_raw):
                         in_list = True
+                        list_content_col = len(m_list.group(0).expandtabs(4))
                         prev_can_start_code = False
                     elif atx_heading_re.match(unquoted_raw) or thematic_break_re.match(unquoted_raw):
                         in_list = False
+                        list_content_col = 0
                         prev_can_start_code = True
                     elif in_list and (unquoted_raw.startswith(" ") or not prev_blank):
                         in_list = True
                         prev_can_start_code = False
                     else:
                         in_list = False
+                        list_content_col = 0
                         prev_can_start_code = False
                 else:
                     prev_can_start_code = False
@@ -331,7 +339,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             if cm:
                 close_cols = len(cm.group(1).expandtabs(4))
                 if fence_indent_cols >= 4:
-                    is_valid_close = max(1, fence_indent_cols - 3) <= close_cols <= fence_indent_cols + 3
+                    is_valid_close = max(1, fence_min_close_col) <= close_cols <= fence_indent_cols + 3
                 else:
                     is_valid_close = close_cols <= 3 and "\t" not in cm.group(1)
             if is_valid_close:
@@ -342,6 +350,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 fence_char = ""
                 fence_len = 0
                 fence_indent_cols = 0
+                fence_min_close_col = 0
                 in_indented_code = False
                 prev_can_start_code = True
                 prev_blank = False
@@ -365,19 +374,27 @@ def _mask_html_comments_outside_inline_code(text: str) -> str:
     n = len(text)
     while i < n:
         if text[i] == "\\":
-            i += 2
+            j = i
+            while j < n and text[j] == "\\":
+                j += 1
+            if (j - i) % 2 == 1 and j < n and text[j] == "`":
+                i = j + 1
+                continue
+            i = j
             continue
         if text[i] == "`":
             j = i
             while j < n and text[j] == "`":
                 j += 1
             tick_len = j - i
+            blank_match = re.search(r"\r?\n[ \t]*\r?\n", text[j:])
+            para_end = j + blank_match.start() if blank_match else n
             k = j
             found = -1
-            while k < n:
+            while k < para_end:
                 if text[k] == "`":
                     m = k
-                    while m < n and text[m] == "`":
+                    while m < para_end and text[m] == "`":
                         m += 1
                     if m - k == tick_len:
                         found = m
@@ -649,12 +666,7 @@ def check_optional_repo_docs(case_count: int, example_count: int = 0) -> List[st
         for leak in FORBIDDEN_RUNTIME_LEAKS:
             if leak in txt:
                 errors.append(f"{readme_name} 存在平台运行期标识符泄漏：{leak!r}")
-        cleaned = re.sub(
-            r"<!--.*?-->",
-            lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)),
-            strip_fenced_blocks(txt),
-            flags=re.DOTALL,
-        )
+        cleaned = _mask_html_comments_outside_inline_code(strip_fenced_blocks(txt))
         code_spans, cleaned_no_code = extract_and_mask_inline_code(cleaned)
         repo_path_pattern = (
             r"(?:(?:references|scripts|tests|\.github/workflows)/[a-zA-Z0-9._/-]+\.(?:md|py|yml)"
@@ -1792,6 +1804,32 @@ def run_self_test() -> List[str]:
     if not m_two or "`P99`" in m_two.group(0):
         errors.append(f"self-test 失败：<details> 正则跨块吞并了前序折叠块：{m_two.group(0) if m_two else None!r}")
 
+    # 8w. Unclosed stray backtick in another paragraph must not prevent masking HTML comments between paragraphs
+    stray_sec, _ = extract_sections(
+        "## 1. Real\nUnclosed backtick ` in para 1.\n\n<!--\n## 99. Commented Fake\n-->\n\nAnother stray ` in para 3.\n"
+    )
+    if stray_sec != {1}:
+        errors.append(f"self-test 失败：跨段孤立反引号导致 HTML 注释内假标题泄漏：{stray_sec!r}")
+    stray_ids = extract_explicit_ids(
+        'Stray ` here.\n\n<!-- <a id="commented-bug"></a> -->\n\nAnother ` here.\n'
+    )
+    if stray_ids:
+        errors.append(f"self-test 失败：跨段孤立反引号导致 HTML 注释内显式 ID 泄漏：{stray_ids!r}")
+
+    # 8x. 1-space indented fence must not prematurely close a 4-space list-indented fence (list content col 2)
+    list_under_indent = extract_markdown_structures(
+        b"- item\n"
+        b"    ```bash\n"
+        b"    echo line1\n"
+        b" ```\n"
+        b"    echo line2\n"
+        b"    ```\n"
+    )
+    if len(list_under_indent["fenced_code"]) != 1 or "echo line2" not in list_under_indent["fenced_code"][0]:
+        errors.append(
+            f"self-test 失败：列表缩进围栏被小于列表内容列宽的反引号提前闭合：{list_under_indent['fenced_code']!r}"
+        )
+
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
     if fixture_path.is_file():
@@ -1801,10 +1839,18 @@ def run_self_test() -> List[str]:
             "`not_inline`" in fix_struct["inline_code"]
             or "[TBD: ignored]" in fix_struct["placeholders"]
             or "[TBD: inside-list-fence]" in fix_struct["placeholders"]
+            or "[TBD: hidden comment placeholder]" in fix_struct["placeholders"]
+            or "commented-out" in fix_struct["explicit_ids"]
+            or "non-anchor" in fix_struct["explicit_ids"]
+            or any("NotAHeading" in h for h in fix_struct["headings"])
+            or any("NotAStep" in s for s in fix_struct["ordered_steps"])
+            or "https://example.com/ignored" in fix_struct["link_targets"]
         ):
             errors.append(
-                f"self-test 失败：tests/fixtures/structure.md 缩进/嵌套代码块内容泄漏到外层提取器："
-                f"inline={fix_struct['inline_code']!r}, placeholders={fix_struct['placeholders']!r}"
+                f"self-test 失败：tests/fixtures/structure.md 注释/缩进/嵌套代码块内容泄漏到外层提取器："
+                f"inline={fix_struct['inline_code']!r}, placeholders={fix_struct['placeholders']!r}, "
+                f"explicit_ids={fix_struct['explicit_ids']!r}, headings={fix_struct['headings']!r}, "
+                f"ordered_steps={fix_struct['ordered_steps']!r}, link_targets={fix_struct['link_targets']!r}"
             )
         non_empty_keys = (
             "line_endings",
