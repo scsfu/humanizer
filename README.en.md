@@ -50,7 +50,7 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 **Scope, Intensity, Source Policy & Disk-Write Controls**:
 - **Scope & Intensity**: Supports `structural` (free restructuring), `bounded` (no deleting, merging, splitting, or reordering sentences; keep paragraph structure), and `in-place` (edit strictly within existing sentences and keep sentence count), plus legacy intensity flags `minimal` / `standard` / `aggressive` (adjusts intensity without changing scope).
 - **Unsourced-Claim Policy**: Keeps attribution intact by default and flags missing sources outside the body when needed; also supports `rewrite-safe` (remove unsourced claims), `audit-only` (keep claims and flag gaps while still editing the rest of the text), and `rewrite-with-placeholder` (insert `[待补：来源]` or `[TBD: source]` in English drafts without fabricating citations).
-- **Disk-Write Guard**: Local files are modified on disk only when the user's verb explicitly asks to edit or write back the file (e.g., "edit / clean / polish / humanize `<file>`" without saying "don't modify file"); review, suggestion, or revision-list requests leave files untouched by default.
+- **Disk-Write Guard**: Requests stating "don't modify file / list only / suggestions only" never touch disk; otherwise local files are modified on disk (and read back after writing to verify) only when the user's verb explicitly asks to edit or write back the file (e.g., "edit / clean / polish / humanize / write back `<file>`", including "list edits and write back"). Review, suggestion, annotated revision draft, or revision-list requests without an explicit write-back instruction leave files untouched by default.
 
 ## 32 Checkpoints (`P1`–`P32`)
 
@@ -168,7 +168,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # Zero-dependency validator (P1–P32 parity, refs, leaks, 12 Markdown guards)
 ├── tests/
-│   ├── cases.md                   # 53 behavioral regression cases (Chinese spec, bilingual inputs)
+│   ├── cases.md                   # 58 behavioral regression cases (Chinese spec, bilingual inputs)
 │   └── fixtures/
 │       └── structure.md           # Multi-element Markdown preservation fixture
 ├── .github/

@@ -110,3 +110,10 @@ first comment --> <!--
 ```
 # HiddenInsideSecondComment
 -->
+
+跨行行内代码 `span_start
+<!-- not_a_comment` 结束。
+
+```bash
+echo after_multiline_inline_code
+```

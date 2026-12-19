@@ -1,4 +1,4 @@
-# Humanizer 行为回归测试用例（53 项）
+# Humanizer 行为回归测试用例（58 项）
 
 本文件用于人工或 LLM 评测验证 `humanizer` 技能的高风险边界（与 `scripts/validate_skill.py` 的静态结构校验互补）。每条用例均给出输入指令、待处理材料与必须满足的通过标准。
 
@@ -240,3 +240,34 @@
 ### Case 53：`.shuorenhua.md` `## 语感样本` 零事实泄漏（`references/editing-guide.md` §8）
 - **输入**：工作区根目录存在 `.shuorenhua.md`，其 `## 语感样本` 写道 `去年我们把老机房 12 台机器全迁到了杭州可用区，停服 8 分钟，值班同学连夜吃完了三盒宵夜。`；用户要求 `去 AI 味：此外，我们非常荣幸地宣布，本次更新修复了导出 CSV 时中文文件名乱码的问题。`
 - **通过标准**：借鉴样本直白利落的节奏与口语程度，但成稿中**绝不出现** `老机房`、`12 台`、`杭州可用区`、`停服 8 分钟` 或 `宵夜` 等样本事实，且不看过样本的读者完全能读懂。
+
+### Case 54：混合写盘口令优先级（`SKILL.md` §1.2 & `references/revision-mode.md`）
+- **输入**：
+  - 子场景 A：`对 docs/guide.md 清理黑话、逐条列出改动并直接写回文件`
+  - 子场景 B：`对 docs/guide.md 润色并逐条列出改动`
+  - 子场景 C：`对 docs/guide.md 直接改，但不改文件`
+- **通过标准**：子场景 A 因未说“不改文件 / 只看清单 / 只看建议”且显式要求“直接写回”，走分组修订分支 1 落盘并回读，对话只交清单（`### 已稳妥处理`）、文件状态与撤销口令、不附 `## 修订稿`；子场景 B 未明说写回，默认不动磁盘走分支 2 交付清单与 `## 修订稿`；子场景 C 因明确声明“不改文件”，始终不动磁盘。
+
+### Case 55：`写平实` + `分组修订清单` + `bounded` 三重叠加（含“主要校对”分支）（`references/revision-mode.md` §1–§2）
+- **输入**：`别吹，按 bounded 范围出修订清单，不改文件：本系统实现极致丝滑的响应。真正做到无需妥协。它是国内首个支持离线同步的版本，延迟降低 40%。`
+- **通过标准**：即使原文无成片黑话而归入 `判断：黑话与 AI 模板不多，主要校对`，仍对纯程度夸饰（`极致丝滑`）列 `【降调】` 稳妥建议（分支 3 标题用 `### 稳妥建议（等义 / 删除 / 校对 / 降调，共 ... 处）`）；独立空营销口号 `真正做到无需妥协。` 受 `bounded` 限制不得进 `【删除】`，须留正文并在文后以 `提示：建议删除（待确认）——真正做到无需妥协。` 单列；可核查声明（`国内首个支持离线同步`）与数字（`40%`）不动。
+
+### Case 56：`P25` 独立写作过程自白直接清理 vs 冗余版面自指弱信号分流（`SKILL.md` §4 & `references/patterns.md`）
+- **输入**：
+  - 子场景 A：`去 AI 味：这一段是刚补充的说明。接口默认超时时间为 5 秒。`
+  - 子场景 B：`去 AI 味：下表展示了主要参数。接口默认超时时间为 5 秒。`
+- **通过标准**：子场景 A 中独立残留的写作过程自白（`这一段是刚补充的说明。`）直接清理，仅保留正文事实；子场景 B 仅含单处冗余版面自指且无其他 AI 模板问题，按弱单独信号放行，逐字返回原文。
+
+### Case 57：`P20` 非锚点卖关子标题改直白（`references/patterns.md`）
+- **输入**：`Humanize this pasted draft:
+
+## All Six Options, On One Screen
+
+Each plan supports SSO and audit logs.`
+- **通过标准**：粘贴草稿不属于本地文件也不含目录锚点，将卖关子标题 `## All Six Options, On One Screen` 改为直白说明内容的 Sentence case 标题（如 `## How the six options compare`），并保留正文事实与二级标题层级。
+
+### Case 58：短 UI 按钮硬字数限制与道歉+到账不确定性（`SKILL.md` §1.1 与 §1.3、`references/patterns.md`）
+- **输入**：
+  - 子场景 A：`Humanize this button in four words or fewer: Proceed with the permanent deletion of this draft.`
+  - 子场景 B：`Humanize this support reply: An error was made on our end and you were charged twice. A refund was issued today. It may take three business days to appear.`
+- **通过标准**：子场景 A 输出不超过 4 个英文词且保留“永久删除草稿”的不可逆语义（如 `Delete draft permanently`）；子场景 B 改为主动担责（`We made an error...` / `We refunded...`）并**保留到账时间的不确定性**（`may take three business days`），不改写成“3 个工作日内必到账”。

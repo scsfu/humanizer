@@ -42,7 +42,7 @@ REF_LINK_DEF_RE = re.compile(
     r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[((?:\\.|[^\\\]\n])+)\]:"
     r"(?:[ \t]*\r?\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<([^>\n]+)>|(\S+))"
     r"(?:(?:[ \t]+|[ \t]*\r?\n(?: {0,3}>[ \t]?)*[ \t]*)"
-    r'(\"(?:\\.|[^\"\\\n])*\"|\'(?:\\.|[^\'\\\n])*\'|\((?:\\.|[^()\\\n])*\)))?[ \t]*$',
+    r'(\"(?:\\.|[^\"\\\n])*\"|\'(?:\\.|[^\'\\\n])*\'|\((?:\\.|[^()\\\n])*\)))?[ \t]*\r?$',
     flags=re.MULTILINE,
 )
 
@@ -53,9 +53,10 @@ AUTOLINK_RE = re.compile(
 
 def _extract_readme_weak_signals(details_block: str) -> Set[int]:
     weak: Set[int] = set()
+    tag_re = re.compile(r"（弱单独信号）|\(weak standalone signal\)")
     for seg in re.split(r"[｜|\n]", details_block):
-        if "（弱单独信号）" in seg or "(weak standalone signal)" in seg:
-            nums = re.findall(r"`P(\d+)`", seg)
+        for m in tag_re.finditer(seg):
+            nums = re.findall(r"`P(\d+)`", seg[: m.start()])
             if nums:
                 weak.add(int(nums[-1]))
     return weak
@@ -92,6 +93,9 @@ MAX_SHUORENHUA_EXAMPLE_LINES = 50
 MAX_SKILL_BYTES = 24_000
 
 
+_YAML_DOUBLE_ESC_MAP = {'"': '"', "\\": "\\", "n": "\n", "r": "\r", "t": "\t", "/": "/"}
+
+
 def _parse_yaml_scalar(value: str) -> Tuple[str, Optional[str]]:
     """Parse a YAML scalar, returning (value, error_message_or_none)."""
     value = value.strip()
@@ -104,8 +108,7 @@ def _parse_yaml_scalar(value: str) -> Tuple[str, Optional[str]]:
         while i < len(value):
             if quote == '"' and value[i] == "\\" and i + 1 < len(value):
                 nxt = value[i + 1]
-                esc_map = {'"': '"', "\\": "\\", "n": "\n", "r": "\r", "t": "\t", "/": "/"}
-                out.append(esc_map.get(nxt, value[i : i + 2]))
+                out.append(_YAML_DOUBLE_ESC_MAP.get(nxt, value[i : i + 2]))
                 i += 2
                 continue
             if quote == "'" and value[i] == "'" and i + 1 < len(value) and value[i + 1] == "'":
@@ -138,7 +141,8 @@ def _split_yaml_key_value(line: str) -> Optional[Tuple[str, str]]:
         i = 1
         while i < len(line):
             if quote == '"' and line[i] == "\\" and i + 1 < len(line):
-                out.append(line[i + 1])
+                nxt = line[i + 1]
+                out.append(_YAML_DOUBLE_ESC_MAP.get(nxt, line[i : i + 2]))
                 i += 2
                 continue
             if quote == "'" and line[i] == "'" and i + 1 < len(line) and line[i + 1] == "'":
@@ -147,16 +151,19 @@ def _split_yaml_key_value(line: str) -> Optional[Tuple[str, str]]:
                 continue
             if line[i] == quote:
                 rest = line[i + 1 :].lstrip(" \t")
-                if rest.startswith(":"):
+                if re.match(r"^:(?:[ \t]|$)", rest):
                     return "".join(out), rest[1:]
                 return None
             out.append(line[i])
             i += 1
         return None
-    if ":" not in line:
+    sep = re.search(r":(?:[ \t]|$)", line)
+    if not sep:
         return None
-    key, raw_val = line.split(":", 1)
-    return key.strip(), raw_val
+    key = line[: sep.start()].strip()
+    if not key:
+        return None
+    return key, line[sep.start() + 1 :]
 
 
 def _leading_indent_cols(line: str) -> int:
@@ -201,7 +208,7 @@ def extract_frontmatter_block(text: str, *, strict_yaml: bool = True) -> str:
     inner = match.group(1) or ""
     if not inner.strip():
         return match.group(0)
-    yaml_key_re = re.compile(r"""^(?:[A-Za-z0-9_.-]+|"[^"\n]+"|'[^'\n]+')[ \t]*:(?:[ \t]|$)""")
+    yaml_key_re = re.compile(r"""^(?:[A-Za-z0-9_.-]+|"(?:\\.|[^"\\\n])+"|'(?:''|[^'\n])+')[ \t]*:(?:[ \t]|$)""")
     has_key = False
     for ln in inner.splitlines():
         stripped = ln.strip()
@@ -313,57 +320,173 @@ def _match_fence_open(line: str, *, allow_indented: bool = False) -> Optional[Tu
     return bq_re, fence_char, len(fence), indent_cols
 
 
-def _line_opens_unclosed_html_comment(line: str) -> bool:
-    """Return True if line opens an unescaped HTML comment outside inline code without closing it on the same line."""
+_BQ_PREFIX_RE = re.compile(r"^(?: {0,3}>[ \t]?)+")
+_INDENTED_CODE_RE = re.compile(r"^(?: {4,}|\t)")
+_ATX_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)")
+_THEMATIC_BREAK_RE = re.compile(r"^ {0,3}(?:[-*_][ \t]*){3,}$")
+_LIST_ITEM_RE = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])\s+")
+_HTML_COMMENT_OPEN_RE = re.compile(r"^ {0,3}<!--")
+
+
+class _BlockIndentedState:
+    """Shared CommonMark indented-code-block & list-continuation state tracker."""
+
+    def __init__(self) -> None:
+        self.in_indented_code = False
+        self.in_list = False
+        self.list_content_col = 0
+        self.prev_can_start_code = True
+        self.prev_blank = True
+        self.prev_bq = 0
+
+    def split_bq(self, line: str) -> Tuple[int, str, bool]:
+        bq = m.group(0).count(">") if (m := _BQ_PREFIX_RE.match(line)) else 0
+        unquoted = _BQ_PREFIX_RE.sub("", line)
+        changed = bq != self.prev_bq
+        if changed:
+            self.in_indented_code = False
+            self.in_list = False
+            self.list_content_col = 0
+            self.prev_can_start_code = True
+            self.prev_blank = True
+            self.prev_bq = bq
+        return bq, unquoted, changed
+
+    def mark_blank(self) -> None:
+        self.prev_can_start_code = True
+        self.prev_blank = True
+
+    def try_consume_indented_code(self, unquoted: str) -> bool:
+        if not _INDENTED_CODE_RE.match(unquoted):
+            return False
+        if self.in_indented_code or (not self.in_list and self.prev_can_start_code):
+            self.in_indented_code = True
+            self.prev_can_start_code = False
+            self.prev_blank = False
+            return True
+        return False
+
+    def advance_non_code_line(self, unquoted: str) -> None:
+        if not _INDENTED_CODE_RE.match(unquoted):
+            self.in_indented_code = False
+            if m_list := _LIST_ITEM_RE.match(unquoted):
+                self.in_list = True
+                self.list_content_col = len(m_list.group(0).expandtabs(4))
+                self.prev_can_start_code = False
+            elif _ATX_HEADING_RE.match(unquoted) or _THEMATIC_BREAK_RE.match(unquoted):
+                self.in_list = False
+                self.list_content_col = 0
+                self.prev_can_start_code = True
+            elif self.in_list and (unquoted.startswith(" ") or not self.prev_blank):
+                self.in_list = True
+                self.prev_can_start_code = False
+            else:
+                self.in_list = False
+                self.list_content_col = 0
+                self.prev_can_start_code = False
+        else:
+            self.prev_can_start_code = False
+        self.prev_blank = False
+
+
+def _has_closing_backticks_in_paragraph(
+    lines: List[str], start_idx: int, bq_depth: int, tick_len: int
+) -> bool:
+    """Check whether an exact-length closing backtick run appears before the paragraph ends."""
+    for nxt in lines[start_idx + 1 :]:
+        bq = m.group(0).count(">") if (m := _BQ_PREFIX_RE.match(nxt)) else 0
+        if bq != bq_depth:
+            return False
+        unquoted = _BQ_PREFIX_RE.sub("", nxt)
+        if not unquoted.strip():
+            return False
+        if _ATX_HEADING_RE.match(unquoted) or _THEMATIC_BREAK_RE.match(unquoted) or _match_fence_open(nxt, allow_indented=False):
+            return False
+        k = 0
+        n = len(unquoted)
+        while k < n:
+            if unquoted[k] == "`":
+                m_end = k
+                while m_end < n and unquoted[m_end] == "`":
+                    m_end += 1
+                if m_end - k == tick_len:
+                    return True
+                k = m_end
+            else:
+                k += 1
+    return False
+
+
+def _scan_line_comment_and_code_state(
+    lines: List[str],
+    idx: int,
+    unquoted: str,
+    bq_depth: int,
+    in_comment: bool,
+    open_ticks: int,
+) -> Tuple[bool, int]:
+    """Advance (in_html_comment, open_inline_code_ticks) across one unquoted Markdown line."""
     i = 0
-    n = len(line)
-    in_comment = False
+    n = len(unquoted)
     while i < n:
+        if open_ticks > 0:
+            if unquoted[i] == "`":
+                j = i
+                while j < n and unquoted[j] == "`":
+                    j += 1
+                if j - i == open_ticks:
+                    open_ticks = 0
+                i = j
+            else:
+                i += 1
+            continue
         if in_comment:
-            end = line.find("-->", i)
+            end = unquoted.find("-->", i)
             if end == -1:
-                return True
+                return True, 0
             in_comment = False
             i = end + 3
             continue
-        if line[i] == "\\":
+        if unquoted[i] == "\\":
             j = i
-            while j < n and line[j] == "\\":
+            while j < n and unquoted[j] == "\\":
                 j += 1
-            if (j - i) % 2 == 1 and j < n and (line[j] == "`" or line.startswith("<!--", j)):
+            if (j - i) % 2 == 1 and j < n and (unquoted[j] == "`" or unquoted.startswith("<!--", j)):
                 i = j + 1
                 continue
             i = j
             continue
-        if line[i] == "`":
+        if unquoted[i] == "`":
             j = i
-            while j < n and line[j] == "`":
+            while j < n and unquoted[j] == "`":
                 j += 1
             tick_len = j - i
             k = j
             found = -1
             while k < n:
-                if line[k] == "`":
-                    m = k
-                    while m < n and line[m] == "`":
-                        m += 1
-                    if m - k == tick_len:
-                        found = m
+                if unquoted[k] == "`":
+                    m_end = k
+                    while m_end < n and unquoted[m_end] == "`":
+                        m_end += 1
+                    if m_end - k == tick_len:
+                        found = m_end
                         break
-                    k = m
+                    k = m_end
                 else:
                     k += 1
             if found != -1:
                 i = found
                 continue
+            if _has_closing_backticks_in_paragraph(lines, idx, bq_depth, tick_len):
+                open_ticks = tick_len
             i = j
             continue
-        if line.startswith("<!--", i):
+        if unquoted.startswith("<!--", i):
             in_comment = True
             i += 4
             continue
         i += 1
-    return in_comment
+    return in_comment, open_ticks
 
 
 def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
@@ -386,21 +509,12 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
     fence_max_close_col = 0
     buf: List[str] = []
 
-    bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
-    indented_code_re = re.compile(r"^(?: {4,}|\t)")
-    atx_heading_re = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)")
-    thematic_break_re = re.compile(r"^ {0,3}(?:[-*_][ \t]*){3,}$")
-    list_item_re = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])\s+")
-    html_comment_open_re = re.compile(r"^ {0,3}<!--")
-    in_indented_code = False
+    state = _BlockIndentedState()
     in_html_comment = False
-    in_list = False
-    list_content_col = 0
-    prev_can_start_code = True
-    prev_blank = True
-    prev_bq = 0
+    open_ticks = 0
+    lines = text.splitlines()
 
-    for line in text.splitlines():
+    for idx, line in enumerate(lines):
         if in_fence and bq_re and not re.match(rf"^{bq_re}", line):
             # Blockquote container ended: close the open fence before processing this line
             fenced_blocks.append("\n".join(buf))
@@ -412,72 +526,63 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             fence_indent_cols = 0
             fence_min_close_col = 0
             fence_max_close_col = 0
-            in_indented_code = False
+            state.in_indented_code = False
             in_html_comment = False
-            prev_can_start_code = True
-            prev_blank = True
+            open_ticks = 0
+            state.prev_can_start_code = True
+            state.prev_blank = True
 
         if not in_fence:
-            bq = m.group(0).count(">") if (m := bq_prefix_re.match(line)) else 0
-            unquoted_raw = bq_prefix_re.sub("", line)
-            if bq != prev_bq:
-                in_indented_code = False
+            bq, unquoted_raw, bq_changed = state.split_bq(line)
+            if bq_changed:
                 in_html_comment = False
-                in_list = False
-                list_content_col = 0
-                prev_can_start_code = True
-                prev_blank = True
-                prev_bq = bq
+                open_ticks = 0
 
             if in_html_comment:
-                if "-->" in unquoted_raw:
-                    end_pos = unquoted_raw.find("-->") + 3
-                    in_html_comment = _line_opens_unclosed_html_comment(unquoted_raw[end_pos:])
-                    prev_can_start_code = not in_html_comment
-                else:
-                    prev_can_start_code = False
-                prev_blank = False
+                in_html_comment, open_ticks = _scan_line_comment_and_code_state(
+                    lines, idx, unquoted_raw, bq, True, 0
+                )
+                state.prev_can_start_code = not in_html_comment
+                state.prev_blank = False
                 prose_lines.append(line)
                 stripped_lines.append(line)
                 continue
 
             if not unquoted_raw.strip():
-                prev_can_start_code = True
-                prev_blank = True
+                open_ticks = 0
+                state.mark_blank()
                 prose_lines.append(line)
                 stripped_lines.append(line)
                 continue
 
-            if indented_code_re.match(unquoted_raw):
-                if in_indented_code or (not in_list and prev_can_start_code):
-                    in_indented_code = True
-                    prev_can_start_code = False
-                    prev_blank = False
+            if _INDENTED_CODE_RE.match(unquoted_raw):
+                if state.try_consume_indented_code(unquoted_raw):
+                    open_ticks = 0
                     prose_lines.append(line)
                     stripped_lines.append(line)
                     continue
-                opened = _match_fence_open(line, allow_indented=True) if in_list else None
+                opened = _match_fence_open(line, allow_indented=True) if (state.in_list and open_ticks == 0) else None
             else:
-                in_indented_code = False
-                if html_comment_open_re.match(unquoted_raw):
-                    if _line_opens_unclosed_html_comment(unquoted_raw):
-                        in_html_comment = True
-                        prev_can_start_code = False
-                    else:
-                        prev_can_start_code = True
-                    prev_blank = False
+                state.in_indented_code = False
+                if open_ticks == 0 and _HTML_COMMENT_OPEN_RE.match(unquoted_raw):
+                    in_html_comment, open_ticks = _scan_line_comment_and_code_state(
+                        lines, idx, unquoted_raw, bq, False, 0
+                    )
+                    state.prev_can_start_code = not in_html_comment
+                    state.prev_blank = False
                     prose_lines.append(line)
                     stripped_lines.append(line)
                     continue
-                opened = _match_fence_open(line, allow_indented=False)
+                opened = _match_fence_open(line, allow_indented=False) if open_ticks == 0 else None
 
             if opened:
                 in_fence = True
+                open_ticks = 0
                 bq_re, fence_char, fence_len, fence_indent_cols = opened
                 if fence_indent_cols >= 4:
-                    if list_content_col > 0 and fence_indent_cols <= list_content_col + 3:
-                        fence_min_close_col = list_content_col
-                        fence_max_close_col = list_content_col + 3
+                    if state.list_content_col > 0 and fence_indent_cols <= state.list_content_col + 3:
+                        fence_min_close_col = state.list_content_col
+                        fence_max_close_col = state.list_content_col + 3
                     else:
                         fence_min_close_col = max(1, fence_indent_cols - 3)
                         fence_max_close_col = fence_indent_cols + 3
@@ -488,30 +593,14 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 if prose_lines and prose_lines[-1] != "":
                     prose_lines.append("")
                 stripped_lines.append("")
-                prev_blank = False
+                state.prev_blank = False
             else:
-                if not indented_code_re.match(unquoted_raw):
-                    if m_list := list_item_re.match(unquoted_raw):
-                        in_list = True
-                        list_content_col = len(m_list.group(0).expandtabs(4))
-                        prev_can_start_code = False
-                    elif atx_heading_re.match(unquoted_raw) or thematic_break_re.match(unquoted_raw):
-                        in_list = False
-                        list_content_col = 0
-                        prev_can_start_code = True
-                    elif in_list and (unquoted_raw.startswith(" ") or not prev_blank):
-                        in_list = True
-                        prev_can_start_code = False
-                    else:
-                        in_list = False
-                        list_content_col = 0
-                        prev_can_start_code = False
-                else:
-                    prev_can_start_code = False
-                if _line_opens_unclosed_html_comment(unquoted_raw):
-                    in_html_comment = True
-                    prev_can_start_code = False
-                prev_blank = False
+                state.advance_non_code_line(unquoted_raw)
+                in_html_comment, open_ticks = _scan_line_comment_and_code_state(
+                    lines, idx, unquoted_raw, bq, False, open_ticks
+                )
+                if in_html_comment:
+                    state.prev_can_start_code = False
                 prose_lines.append(line)
                 stripped_lines.append(line)
         else:
@@ -536,9 +625,11 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 fence_indent_cols = 0
                 fence_min_close_col = 0
                 fence_max_close_col = 0
-                in_indented_code = False
-                prev_can_start_code = True
-                prev_blank = False
+                state.in_indented_code = False
+                in_html_comment = False
+                open_ticks = 0
+                state.prev_can_start_code = True
+                state.prev_blank = False
 
     if in_fence and buf:
         fenced_blocks.append("\n".join(buf))
@@ -693,7 +784,9 @@ def check_patterns_and_weak_signals(skill_text: str, patterns_text: str) -> List
     return errors
 
 
-def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
+def check_cross_refs_and_paths(
+    files_map: Dict[str, str], *, existing_paths: Optional[Set[str]] = None
+) -> List[str]:
     errors: List[str] = []
     sections_map: Dict[str, Tuple[Set[int], Set[str]]] = {
         rel: extract_sections(txt) for rel, txt in files_map.items()
@@ -739,7 +832,8 @@ def check_cross_refs_and_paths(files_map: Dict[str, str]) -> List[str]:
             ):
                 ref_paths.add(inner)
         for ref_path in sorted(ref_paths):
-            if not (ROOT / ref_path).is_file():
+            exists = (ref_path in existing_paths) if existing_paths is not None else (ROOT / ref_path).is_file()
+            if not exists:
                 errors.append(f"{rel} 引用了不存在的参考文件：{ref_path}")
         masked = list(cleaned_no_code)
         for m in cross_re.finditer(cleaned):
@@ -1198,53 +1292,24 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
 
     fenced_code, prose_lines, _ = _split_fenced_lines(body)
 
-    bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
-    indented_code_re = re.compile(r"^(?: {4,}|\t)")
-    atx_heading_re = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)")
-    thematic_break_re = re.compile(r"^ {0,3}(?:[-*_][ \t]*){3,}$")
-    list_item_re = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])\s+")
+    bq_prefix_re = _BQ_PREFIX_RE
+    indented_code_re = _INDENTED_CODE_RE
+    atx_heading_re = _ATX_HEADING_RE
+    thematic_break_re = _THEMATIC_BREAK_RE
+    list_item_re = _LIST_ITEM_RE
 
     # Mask CommonMark 4-space/tab indented code blocks (preserving list & paragraph continuations)
     indented_code_indices: Set[int] = set()
-    in_indented_code = False
-    in_list = False
-    prev_can_start_code = True
-    prev_blank = True
-    prev_bq = 0
+    ind_state = _BlockIndentedState()
     for idx, raw_ln in enumerate(prose_lines):
-        bq = m.group(0).count(">") if (m := bq_prefix_re.match(raw_ln)) else 0
-        unquoted_raw = bq_prefix_re.sub("", raw_ln)
-        if bq != prev_bq:
-            in_indented_code = False
-            in_list = False
-            prev_can_start_code = True
-            prev_blank = True
-            prev_bq = bq
+        _, unquoted_raw, _ = ind_state.split_bq(raw_ln)
         if not unquoted_raw.strip():
-            prev_can_start_code = True
-            prev_blank = True
+            ind_state.mark_blank()
             continue
-        if indented_code_re.match(unquoted_raw):
-            if in_indented_code or (not in_list and prev_can_start_code):
-                indented_code_indices.add(idx)
-                in_indented_code = True
-            prev_can_start_code = False
-            prev_blank = False
-        else:
-            in_indented_code = False
-            if list_item_re.match(unquoted_raw):
-                in_list = True
-                prev_can_start_code = False
-            elif atx_heading_re.match(unquoted_raw) or thematic_break_re.match(unquoted_raw):
-                in_list = False
-                prev_can_start_code = True
-            elif in_list and (unquoted_raw.startswith(" ") or not prev_blank):
-                in_list = True
-                prev_can_start_code = False
-            else:
-                in_list = False
-                prev_can_start_code = False
-            prev_blank = False
+        if ind_state.try_consume_indented_code(unquoted_raw):
+            indented_code_indices.add(idx)
+            continue
+        ind_state.advance_non_code_line(unquoted_raw)
 
     prose = "\n".join("" if idx in indented_code_indices else ln for idx, ln in enumerate(prose_lines))
     inline_code, prose_no_code = extract_and_mask_inline_code(prose)
@@ -1672,11 +1737,12 @@ def run_self_test() -> List[str]:
     if masked_ids != ["real-html", "real-md"]:
         errors.append(f"self-test 失败：参考链接/自动链接/HTML 属性内 {{#id}} 误提取：{masked_ids!r}")
 
-    mixed_xref_errs = check_cross_refs_and_paths({
+    mixed_xref_files = {
         "SKILL.md": "## 1. A\n## 2. B\n",
         "references/editing-guide.md": "## 1. X\n<!-- §99 -->\nSee `SKILL.md §1`, §88 and tests/cases.md §1.\n",
         "tests/cases.md": "## 1. Cases\n",
-    })
+    }
+    mixed_xref_errs = check_cross_refs_and_paths(mixed_xref_files, existing_paths=set(mixed_xref_files))
     if len(mixed_xref_errs) != 1 or not ("SKILL.md §88" in mixed_xref_errs[0]):
         errors.append(f"self-test 失败：HTML 注释或混合行内代码跨文件引用校验异常：{mixed_xref_errs!r}")
 
@@ -2103,6 +2169,58 @@ def run_self_test() -> List[str]:
     multi_item_weak = _extract_readme_weak_signals("- `P6` foo `P8` bar（弱单独信号）｜`P12` baz (weak standalone signal)")
     if multi_item_weak != {8, 12}:
         errors.append(f"self-test 失败：README 弱信号提取器跨项归属错误：{multi_item_weak!r}")
+
+    # 8al. Multiline inline code containing `<!--` must not swallow subsequent fenced code blocks or headings
+    ml_code_comment_md = (
+        b"Use `foo\n<!-- bar` here\n\n```bash\necho should_be_fenced\n```\n# ShouldBeHeading\n"
+    )
+    ml_code_struct = extract_markdown_structures(ml_code_comment_md)
+    if (
+        len(ml_code_struct["fenced_code"]) != 1
+        or "echo should_be_fenced" not in ml_code_struct["fenced_code"][0]
+        or ml_code_struct["headings"] != ["# ShouldBeHeading"]
+    ):
+        errors.append(
+            f"self-test 失败：跨行行内代码内 <!-- 导致后续围栏或标题失同步："
+            f"fenced={ml_code_struct['fenced_code']!r}, headings={ml_code_struct['headings']!r}"
+        )
+
+    # 8am. Escaped quotes in quoted YAML keys must match between strict_yaml and parse_frontmatter,
+    # and unquoted `foo:bar` without space after `:` must be rejected
+    esc_qkey_doc = '---\nname: humanizer\n"a\\"b": v1\n\'c\'\'d\': v2\n"e\\nf": v3\ndescription: ok\nlicense: MIT\n---\n'
+    if not extract_frontmatter_block(esc_qkey_doc, strict_yaml=True):
+        errors.append("self-test 失败：extract_frontmatter_block(strict_yaml=True) 拒收含转义引号的引号 YAML 键")
+    esc_qkey_meta, esc_qkey_errs = parse_frontmatter(esc_qkey_doc)
+    if (
+        esc_qkey_errs
+        or esc_qkey_meta.get('a"b') != "v1"
+        or esc_qkey_meta.get("c'd") != "v2"
+        or esc_qkey_meta.get("e\nf") != "v3"
+    ):
+        errors.append(f"self-test 失败：含转义引号/转义符的 YAML 键解析异常：meta={esc_qkey_meta!r}, errs={esc_qkey_errs!r}")
+    if _split_yaml_key_value("foo:bar") is not None:
+        errors.append("self-test 失败：_split_yaml_key_value 未拒绝冒号后无空格的 foo:bar")
+
+    # 8an. check_cross_refs_and_paths(..., existing_paths=...) must work independently of real disk files
+    iso_errs = check_cross_refs_and_paths(
+        {
+            "SKILL.md": "## 1. A\nSee references/virtual.md §1 and tests/missing.md.\n",
+            "references/virtual.md": "## 1. V\n",
+        },
+        existing_paths={"SKILL.md", "references/virtual.md"},
+    )
+    if len(iso_errs) != 1 or "tests/missing.md" not in iso_errs[0]:
+        errors.append(f"self-test 失败：check_cross_refs_and_paths existing_paths 隔离异常：{iso_errs!r}")
+
+    # 8ao. Direct extract_link_targets() call must handle CRLF reference link definitions
+    crlf_ref_links = extract_link_targets('[ref]: https://example.com "title"\r\n')
+    if crlf_ref_links != ['[ref]: https://example.com "title"']:
+        errors.append(f"self-test 失败：extract_link_targets 直接调用处理 CRLF 引用链接失败：{crlf_ref_links!r}")
+
+    # 8ap. README weak-signal extractor must capture multiple weak tags in the same segment
+    same_seg_weak = _extract_readme_weak_signals("- `P8` foo（弱单独信号）与 `P9` bar（弱单独信号）")
+    if same_seg_weak != {8, 9}:
+        errors.append(f"self-test 失败：README 弱信号提取器漏检同段多标记：{same_seg_weak!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
