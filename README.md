@@ -65,7 +65,7 @@ Humanizer 是一个面向 AI Coding / Writing Agent 的写作编辑技能，整�
 | **A. 铺垫代替陈述**（优先查） | `P1`–`P5` | 假对比（不是 X 而是 Y）、单句空总结与装腔碎片、伪深度格言、起跑式铺垫与悬空指代、与假想敌辩论与假想免责叠甲 |
 | **B. 公式化节奏** | `P6`–`P11` | 强凑三段式与段落套路、句式开头复读、万能破折号连接、限定词堆叠、生造复合词、不必要的被动与缺主语 |
 | **C. 拔高与借权威** | `P12`–`P18` | 空泛 AI 高频词、意义拔高与虚构反响、模糊关联、句尾浅层分词与“彰显了”尾巴、宣传册腔调、空洞借权威、回避简单系动词与连换大词 |
-| **D. 公式化排版** | `P19`–`P21` | 装饰性粗体与伪清单标签、装饰性/卖关子标题与多余 Emoji、中英文标点与引号规范（自动沿用繁体 `「」` 与英文原有引号风格） |
+| **D. 公式化排版** | `P19`–`P21` | 装饰性粗体与伪清单标签、装饰性/卖关子标题与多余 Emoji、中英文标点与引号规范（沿用已统一的 `「」` 与英文原有引号风格） |
 | **E. 聊天与草稿残留** | `P22`–`P25` | 客服腔与对话外壳、知识边界免责与猜测填充、首句复读标题、编辑过程与版面自指 |
 | **F. 中文专项与沟通回复** | `P26`–`P32` | 层叠“的”字长定语、冗长“进行+动词”、被字句堆叠、空泛四字词排比、“随着……的发展”万能背景、套话祝愿收尾、向读者重复已知背景（中英通用） |
 
@@ -92,7 +92,7 @@ Humanizer 是一个面向 AI Coding / Writing Agent 的写作编辑技能，整�
 > 本方案仅适用于单表 8,000 万行以内、峰值写入低于 4,000 TPS 的实例；跨区多活仍需走分片路由。这次优化为系统未来的无限可能奠定了坚实的基础。
 
 **改后**
-> 这次调整主要解决账单库的查询效率问题。高峰期慢查询把主库连接池打满，报错跟内存无关，是缺了 `(tenant_id, created_at)` 联合索引。补上索引后，账单库的 P99 延迟从 420ms 降到了 35ms。这套做法只适用于单表 8,000 万行以内、峰值写入低于 4,000 TPS 的实例，跨区多活还是得走分片路由。
+> 这次调整主要解决账单库的查询效率问题。高峰期慢查询把主库连接池打满，报错跟内存无关，是缺了 `(tenant_id, created_at)` 联合索引。补上索引后，账单库的 P99 延迟从 420ms 降到了 35ms。该方案只适用于单表 8,000 万行以内、峰值写入低于 4,000 TPS 的实例，跨区多活仍需走分片路由。
 
 ### 英文故障说明（先给结论 + 客观换算 + 主动担责）
 
@@ -100,7 +100,7 @@ Humanizer 是一个面向 AI Coding / Writing Agent 的写作编辑技能，整�
 > As you know, our SLA requires 99.9% monthly uptime. An error was made on our end during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
 
 **改后**
-> During Tuesday's deploy, checkout was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
+> During Tuesday's deploy, the checkout endpoint was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
 
 <details>
 <summary>展开查看分组修订清单与交互式撤销示例</summary>
@@ -186,7 +186,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # 零依赖静态校验脚本（检查编号对称、引用、泄漏与 12 类 Markdown 结构）
 ├── tests/
-│   ├── cases.md                   # 58 条双语高风险边界行为回归用例
+│   ├── cases.md                   # 60 条双语高风险边界行为回归用例
 │   └── fixtures/
 │       └── structure.md           # 复合 Markdown 结构保真测试夹具
 ├── .github/

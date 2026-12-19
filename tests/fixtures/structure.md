@@ -117,3 +117,13 @@ first comment --> <!--
 ```bash
 echo after_multiline_inline_code
 ```
+
+<a name="legacy-anchor"></a>
+
+[ref-nextline]: https://example.com/nextline
+  "Nextline Title"
+
+| 键 | 值 |
+| --- | --- |
+| k1 | v1 |
+普通正文含 | 竖线 | 但列数 | 不匹配，不应被表格吞并。

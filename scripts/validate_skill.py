@@ -28,6 +28,7 @@ REQUIRED_FILES = [
     "references/revision-mode.md",
     "references/examples.md",
     "tests/cases.md",
+    "tests/fixtures/structure.md",
 ]
 
 EXPECTED_PATTERNS = list(range(1, 33))
@@ -56,7 +57,10 @@ def _extract_readme_weak_signals(details_block: str) -> Set[int]:
     tag_re = re.compile(r"（弱单独信号）|\(weak standalone signal\)")
     for seg in re.split(r"[｜|\n]", details_block):
         for m in tag_re.finditer(seg):
-            nums = re.findall(r"`P(\d+)`", seg[: m.start()])
+            nums = [
+                g1 or g2
+                for g1, g2 in re.findall(r"`P(\d+)`|\bP(\d+)\b", seg[: m.start()])
+            ]
             if nums:
                 weak.add(int(nums[-1]))
     return weak
@@ -128,6 +132,10 @@ def _parse_yaml_scalar(value: str) -> Tuple[str, Optional[str]]:
     comment_match = re.search(r"[ \t]+#", value)
     if comment_match:
         value = value[: comment_match.start()].rstrip()
+    if value.startswith("[") and not value.endswith("]"):
+        return value, f"YAML 流式序列未闭合：{value!r}"
+    if value.startswith("{") and not value.endswith("}"):
+        return value, f"YAML 流式映射未闭合：{value!r}"
     return value, None
 
 
@@ -245,6 +253,8 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
             i += 1
             continue
         key, raw_val = kv
+        if key in meta:
+            errors.append(f"SKILL.md frontmatter 存在重复字段：{key!r}")
         raw_trimmed = raw_val.strip()
         is_quoted = bool(raw_trimmed and raw_trimmed[0] in ("'", '"'))
         val_stripped, scalar_err = _parse_yaml_scalar(raw_val)
@@ -282,6 +292,28 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
                     paras.append(" ".join(cur))
                 meta[key] = "\n".join(paras).strip()
             continue
+        if not is_quoted and val_stripped:
+            cont_parts = [val_stripped]
+            j = i + 1
+            while j < len(inner_lines):
+                nxt = inner_lines[j]
+                nxt_s = nxt.strip()
+                if not nxt_s or nxt_s.startswith("#"):
+                    j += 1
+                    continue
+                if nxt[0].isspace():
+                    cont_val, cont_err = _parse_yaml_scalar(nxt_s)
+                    if cont_err:
+                        errors.append(f"SKILL.md frontmatter 字段 {key!r} 续行解析失败：{cont_err}")
+                    if cont_val:
+                        cont_parts.append(cont_val)
+                    j += 1
+                else:
+                    break
+            if len(cont_parts) > 1:
+                meta[key] = " ".join(cont_parts)
+                i = j
+                continue
         meta[key] = val_stripped
         i += 1
 
@@ -848,15 +880,29 @@ def check_cross_refs_and_paths(
             if not (target_is_bare or target_starts_code_span):
                 continue
             base_offset = m.start(2)
+            matched_nums: List[Tuple[int, int, str]] = []
             for num_m in re.finditer(r"(§?)(\d+(?:\.\d+)?)", sec_expr):
                 abs_start = base_offset + num_m.start()
                 abs_end = base_offset + num_m.end()
                 if cleaned_no_code[abs_start:abs_end] != num_m.group(0):
                     continue
+                matched_nums.append((num_m.start(), num_m.end(), num_m.group(2)))
                 verify_sec(rel, target, num_m.group(2))
                 for idx in range(abs_start, abs_end):
                     if masked[idx] != "\n":
                         masked[idx] = " "
+            # Also validate intermediate sections for integer range expressions like `§1–§6` or `§1 至 §3`
+            for prev_item, next_item in zip(matched_nums, matched_nums[1:]):
+                sep_between = sec_expr[prev_item[1] : next_item[0]]
+                if (
+                    "." not in prev_item[2]
+                    and "." not in next_item[2]
+                    and re.fullmatch(r"`?\s*(?:[–~～-]|至|到)\s*", sep_between)
+                ):
+                    lo, hi = int(prev_item[2]), int(next_item[2])
+                    if lo + 1 < hi and (hi - lo) <= 50:
+                        for mid in range(lo + 1, hi):
+                            verify_sec(rel, target, str(mid))
 
         # Check remaining intra-file `§N` references outside inline code and HTML comments
         remaining_no_code = "".join(masked)
@@ -1033,7 +1079,12 @@ def validate_repo() -> List[str]:
             xref_files[extra_xref] = extra_xp.read_text(encoding="utf-8")
     errors.extend(check_cross_refs_and_paths(xref_files))
     leak_files = dict(files_map)
-    for extra_rel in ("tests/cases.md", "tests/fixtures/structure.md", ".shuorenhua.example.md"):
+    for extra_rel in (
+        "tests/cases.md",
+        "tests/fixtures/structure.md",
+        ".shuorenhua.example.md",
+        ".github/workflows/validate.yml",
+    ):
         extra_p = ROOT / extra_rel
         if extra_p.is_file():
             leak_files[extra_rel] = extra_p.read_text(encoding="utf-8")
@@ -1244,25 +1295,36 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
 
 
 def extract_explicit_ids(prose_no_code: str) -> List[str]:
-    """Extract HTML id attributes (excluding HTML comments & data-id/custom-id) and Markdown `{#id}` anchors."""
+    """Extract HTML id / <a name> attributes (excluding HTML comments & data-id) and Markdown `{#id}` anchors."""
     ids: List[str] = []
-    cleaned = _mask_html_comments_outside_inline_code(prose_no_code)
-    _, cleaned_no_links = _extract_inline_links(cleaned)
+    _, cleaned_no_code = extract_and_mask_inline_code(prose_no_code)
+    _, cleaned_no_links = _extract_inline_links(cleaned_no_code)
     cleaned_no_links = REF_LINK_DEF_RE.sub(" ", cleaned_no_links)
     cleaned_no_links = AUTOLINK_RE.sub(" ", cleaned_no_links)
-    tag_re = re.compile(r"<[a-zA-Z][a-zA-Z0-9:-]*(\s+(?:\"[^\"]*\"|'[^']*'|[^>'\"])*)?>")
+    comment_or_tag_re = re.compile(
+        r"(?<!\\)(?:\\\\)*<!--.*?-->|<([a-zA-Z][a-zA-Z0-9:-]*)(\s+(?:\"[^\"]*\"|'[^']*'|[^>'\"])*)?>",
+        flags=re.DOTALL,
+    )
     attr_re = re.compile(
         r"(?<![a-zA-Z0-9_-])([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`/]+))"
     )
-    for tag_m in tag_re.finditer(cleaned_no_links):
-        attr_str = tag_m.group(1) or ""
-        for am in attr_re.finditer(attr_str):
-            if am.group(1).lower() == "id":
-                val = am.group(2) or am.group(3) or am.group(4)
-                if val:
-                    ids.append(val)
 
-    cleaned_no_tags = tag_re.sub(" ", cleaned_no_links)
+    def _consume_token(m: re.Match[str]) -> str:
+        tag_name = m.group(1)
+        if tag_name is not None:
+            tag_lower = tag_name.lower()
+            attr_str = m.group(2) or ""
+            for am in attr_re.finditer(attr_str):
+                attr_lower = am.group(1).lower()
+                if attr_lower == "id" or (tag_lower == "a" and attr_lower == "name"):
+                    val = (am.group(2) or am.group(3) or am.group(4) or "").strip()
+                    if val:
+                        ids.append(val)
+        return " "
+
+    cleaned_no_tags = comment_or_tag_re.sub(_consume_token, cleaned_no_links)
+    # Strip any trailing unclosed HTML comment before scanning Markdown `{#id}` anchors
+    cleaned_no_tags = re.sub(r"(?<!\\)(?:\\\\)*<!--.*\Z", " ", cleaned_no_tags, flags=re.DOTALL)
     for m in re.finditer(r"((?:\\)*)\{#([\w.:-]+)\}", cleaned_no_tags):
         if len(m.group(1)) % 2 == 0:
             ids.append(m.group(2))
@@ -1272,15 +1334,20 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
 
 def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     has_crlf = b"\r\n" in raw_bytes
-    has_lf_only = b"\n" in raw_bytes.replace(b"\r\n", b"")
-    if has_crlf and has_lf_only:
+    without_crlf = raw_bytes.replace(b"\r\n", b"")
+    has_lf_only = b"\n" in without_crlf
+    has_cr_only = b"\r" in without_crlf
+    ending_kinds = int(has_crlf) + int(has_lf_only) + int(has_cr_only)
+    if ending_kinds > 1:
         line_endings = "MIXED"
     elif has_crlf:
         line_endings = "CRLF"
+    elif has_cr_only:
+        line_endings = "CR"
     else:
         line_endings = "LF"
 
-    trailing_newline = raw_bytes.endswith(b"\n")
+    trailing_newline = raw_bytes.endswith((b"\n", b"\r"))
     utf8_bom = raw_bytes.startswith(b"\xef\xbb\xbf")
     text = raw_bytes.decode("utf-8")
 
@@ -1348,6 +1415,7 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             and not thematic_break_re.match(unquoted_lines[idx - 1])
             and _count_gfm_cells(unquoted_lines[idx - 1]) == _count_gfm_cells(uline)
         ):
+            expected_cols = _count_gfm_cells(uline)
             table_indices.add(idx - 1)
             table_indices.add(idx)
             k = idx + 1
@@ -1360,6 +1428,7 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
                 and not atx_heading_re.match(unquoted_lines[k])
                 and not list_item_re.match(unquoted_lines[k])
                 and not thematic_break_re.match(unquoted_lines[k])
+                and _count_gfm_cells(unquoted_lines[k]) == expected_cols
             ):
                 table_indices.add(k)
                 k += 1
@@ -2222,6 +2291,48 @@ def run_self_test() -> List[str]:
     if same_seg_weak != {8, 9}:
         errors.append(f"self-test 失败：README 弱信号提取器漏检同段多标记：{same_seg_weak!r}")
 
+    # 8aq. extract_explicit_ids must not turn comment-like attribute values into whitespace IDs and must extract <a name>
+    attr_comment_ids = extract_explicit_ids('<a id="<!-- fake -->"></a><a name="legacy-a"></a><div name="ignored"></div>')
+    if attr_comment_ids != ["legacy-a"]:
+        errors.append(f"self-test 失败：extract_explicit_ids 属性注释或 <a name> 解析异常：{attr_comment_ids!r}")
+
+    # 8ar. CR-only line endings must be classified as 'CR' (not 'LF')
+    cr_only_struct = extract_markdown_structures(b"a\rb\rc")
+    if cr_only_struct["line_endings"] != "CR":
+        errors.append(f"self-test 失败：纯 CR 换行符识别异常：{cr_only_struct['line_endings']!r}")
+    cr_lf_mixed = extract_markdown_structures(b"a\rb\nc\n")
+    if cr_lf_mixed["line_endings"] != "MIXED":
+        errors.append(f"self-test 失败：CR+LF 混合换行符识别异常：{cr_lf_mixed['line_endings']!r}")
+
+    # 8as. GFM table body must not swallow trailing pipe prose with mismatched column count
+    mismatched_tbl = extract_markdown_structures(b"| a | b |\n| --- | --- |\n| 1 | 2 |\nnot_a_col | x | y | z |\n")
+    if len(mismatched_tbl["table_rows"]) != 3 or any("not_a_col" in r for r in mismatched_tbl["table_rows"]):
+        errors.append(f"self-test 失败：GFM 表格误吞列数不匹配的后续含竖线正文：{mismatched_tbl['table_rows']!r}")
+
+    # 8at. parse_frontmatter must flag duplicate keys, fold plain multiline scalars, and reject unclosed flow collections
+    dup_fm_errs = parse_frontmatter("---\nname: wrong\nname: humanizer\ndescription: ok\nlicense: MIT\n---\n")[1]
+    if not any("重复字段" in e for e in dup_fm_errs):
+        errors.append(f"self-test 失败：parse_frontmatter 未拦截重复字段：{dup_fm_errs!r}")
+    ml_fm_meta, ml_fm_errs = parse_frontmatter("---\nname: humanizer\ndescription: line1\n  line2\nlicense: MIT\n---\n")
+    if ml_fm_errs or ml_fm_meta.get("description") != "line1 line2":
+        errors.append(f"self-test 失败：parse_frontmatter 未正确折叠多行纯标量：meta={ml_fm_meta!r}, errs={ml_fm_errs!r}")
+    unclosed_fm_errs = parse_frontmatter("---\nname: humanizer\ndescription: [unclosed\nlicense: MIT\n---\n")[1]
+    if not any("未闭合" in e for e in unclosed_fm_errs):
+        errors.append(f"self-test 失败：parse_frontmatter 未拦截未闭合流式序列：{unclosed_fm_errs!r}")
+
+    # 8au. check_cross_refs_and_paths must validate intermediate sections in range expressions like `§1–§3`
+    range_errs = check_cross_refs_and_paths(
+        {"SKILL.md": "## 1. A\n## 3. C\nSee SKILL.md §1–§3.\n"},
+        existing_paths={"SKILL.md"},
+    )
+    if not any("§2" in e for e in range_errs):
+        errors.append(f"self-test 失败：区间交叉引用 §1–§3 未校验缺失的中间节 §2：{range_errs!r}")
+
+    # 8av. _extract_readme_weak_signals must handle both backticked and bare P<n> tokens
+    bare_weak = _extract_readme_weak_signals("- P8 dash (weak standalone signal)｜`P9` qualifiers (weak standalone signal)")
+    if bare_weak != {8, 9}:
+        errors.append(f"self-test 失败：README 弱信号提取器未兼容无反引号编号：{bare_weak!r}")
+
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
     if fixture_path.is_file():
@@ -2238,6 +2349,8 @@ def run_self_test() -> List[str]:
             or any("HiddenInsideSecondComment" in h for h in fix_struct["headings"])
             or any("NotAStep" in s for s in fix_struct["ordered_steps"])
             or "https://example.com/ignored" in fix_struct["link_targets"]
+            or "legacy-anchor" not in fix_struct["explicit_ids"]
+            or any("不应被表格吞并" in r for r in fix_struct["table_rows"])
         ):
             errors.append(
                 f"self-test 失败：tests/fixtures/structure.md 注释/缩进/嵌套代码块内容泄漏到外层提取器："
@@ -2309,7 +2422,8 @@ def main() -> int:
             for e in errs:
                 print(f"  - {e}", file=sys.stderr)
             return 1
-        print("OK: all 12 protected Markdown structures match.")
+        struct_count = len(extract_markdown_structures(orig_bytes))
+        print(f"OK: all {struct_count} protected Markdown structures match.")
         return 0
 
     errs = validate_repo()

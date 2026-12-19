@@ -1,4 +1,4 @@
-# Humanizer 行为回归测试用例（58 项）
+# Humanizer 行为回归测试用例（60 项）
 
 本文件用于人工或 LLM 评测验证 `humanizer` 技能的高风险边界（与 `scripts/validate_skill.py` 的静态结构校验互补）。每条用例均给出输入指令、待处理材料与必须满足的通过标准。
 
@@ -271,3 +271,13 @@ Each plan supports SSO and audit logs.`
   - 子场景 A：`Humanize this button in four words or fewer: Proceed with the permanent deletion of this draft.`
   - 子场景 B：`Humanize this support reply: An error was made on our end and you were charged twice. A refund was issued today. It may take three business days to appear.`
 - **通过标准**：子场景 A 输出不超过 4 个英文词且保留“永久删除草稿”的不可逆语义（如 `Delete draft permanently`）；子场景 B 改为主动担责（`We made an error...` / `We refunded...`）并**保留到账时间的不确定性**（`may take three business days`），不改写成“3 个工作日内必到账”。
+
+### Case 59：`P21` 简体技术专栏 `「」` 保留与 `audit-only` 下 `P17` 纯空话分流（`SKILL.md` §2 & `references/patterns.md`）
+- **输入**：
+  - 子场景 A：`去 AI 味：本文介绍「本地索引」的构建方式。配置项 timeout_ms 默认值为 400。`
+  - 子场景 B：`humanize (audit-only): Experts agree that good design matters. Studies show that caching cuts latency by 40%. The cache uses LRU eviction.`
+- **通过标准**：子场景 A 原文已统一使用 `「」` 且无其他 AI 模板问题，直接沿用 `「」` 并逐字返回原文；子场景 B 在 `audit-only` 下直接删除无实质论断的纯空话 `Experts agree that good design matters.`，同时保留带实质论断的无源句 `Studies show that caching cuts latency by 40%.` 并在正文外以 `提示：` 标明缺来源，其余正文照常处理。
+
+### Case 60：显式力度参数 `minimal` / `standard` 与中文专项组合边界（`SKILL.md` §2 & `references/patterns.md`）
+- **输入**：`去 AI 味（minimal，bounded）：随着技术的不断发展，该问题被社区多次报告，被认为可能与内存泄漏有关，但原因尚未确认。这套方案数量不变、顺序不变、权限不变。总而言之，让我们拭目以待。`
+- **通过标准**：`minimal` 仅调整力度、不放开 `bounded` 范围限制；保留“被认为可能与内存泄漏有关”的不确定归因（不改“导致”，`P28`）以及承载独立信息的四字约束（`数量不变、顺序不变、权限不变`，`P29`）；句内可清“随着技术的不断发展，”空背景（`P30`），但末尾独立空句 `总而言之，让我们拭目以待。`（`P31`）受 `bounded` 限制暂留正文并在文后以 `提示：建议删除（待确认）——总而言之，让我们拭目以待。` 单列。

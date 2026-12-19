@@ -61,7 +61,7 @@ Checkpoints use `P1`–`P32` so they never collide with `SKILL.md` sections `§1
 | **A. Staging Instead of Stating** (check first) | `P1`–`P5` | False contrasts ("not just X, but Y"), empty one-line closers & dramatic fragments, faux-deep aphorisms, staged run-ups & `"the part"` stand-ins, arguing with no one & phantom disclaimers |
 | **B. Rhythm by Rule** | `P6`–`P11` | Forced triads & paragraph templates, repeated openings, dash overuse, stacked qualifiers, forced compounds, unnecessary passive voice |
 | **C. Inflation & Borrowed Authority** | `P12`–`P18` | Overused AI vocabulary, inflated significance & generic reactions, vague association, shallow `-ing` tails, brochure language, vague authority appeals, avoiding `is`/`has` & synonym drift |
-| **D. Formatting by Rule** | `P19`–`P21` | Decorative bold & pseudo-lists, decorative headings & emoji clutter, punctuation & quote consistency (preserves Traditional Chinese `「」` and English quote style) |
+| **D. Formatting by Rule** | `P19`–`P21` | Decorative bold & pseudo-lists, decorative headings & emoji clutter, punctuation & quote consistency (preserves consistent `「」` usage and English quote style) |
 | **E. Chat & Draft Leftovers** | `P22`–`P25` | Chatbot residue, knowledge-cutoff disclaimers & speculative filler, first sentence repeating the heading, meta-narration & layout self-reference |
 | **F. Chinese-Specific & Reply Checks** | `P26`–`P32` | Stacked `的` modifiers, verbose `进行 + verb`, passive stacking, empty four-character idioms, generic "as technology develops" openers, cliché closing wishes, and re-explaining what the reader already knows (bilingual) |
 
@@ -83,7 +83,7 @@ Checkpoints use `P1`–`P32` so they never collide with `SKILL.md` sections `§1
 > As you know, our SLA requires 99.9% monthly uptime. An error was made on our end during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
 
 **After**
-> During Tuesday's deploy, checkout was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
+> During Tuesday's deploy, the checkout endpoint was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
 
 More bilingual examples (technical postmortems, workplace emails, casual rants, note-to-draft, and keep-unchanged counterexamples) are in [`references/examples.md`](references/examples.md).
 
@@ -168,7 +168,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # Zero-dependency validator (P1–P32 parity, refs, leaks, 12 Markdown guards)
 ├── tests/
-│   ├── cases.md                   # 58 behavioral regression cases (Chinese spec, bilingual inputs)
+│   ├── cases.md                   # 60 behavioral regression cases (Chinese spec, bilingual inputs)
 │   └── fixtures/
 │       └── structure.md           # Multi-element Markdown preservation fixture
 ├── .github/

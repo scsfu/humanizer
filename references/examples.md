@@ -10,7 +10,7 @@
   > - **落地治理闭环**：补上该联合索引后，该账单库的 P99 延迟从 420ms 降到了 35ms。
   > 本方案仅适用于单表 8,000 万行以内、峰值写入低于 4,000 TPS 的实例；跨区多活仍需走分片路由。这次优化为系统未来的无限可能奠定了坚实的基础。
 - **改后**：
-  > 这次调整主要解决账单库的查询效率问题。高峰期慢查询把主库连接池打满，报错跟内存无关，是缺了 `(tenant_id, created_at)` 联合索引。补上索引后，账单库的 P99 延迟从 420ms 降到了 35ms。这套做法只适用于单表 8,000 万行以内、峰值写入低于 4,000 TPS 的实例，跨区多活还是得走分片路由。
+  > 这次调整主要解决账单库的查询效率问题。高峰期慢查询把主库连接池打满，报错跟内存无关，是缺了 `(tenant_id, created_at)` 联合索引。补上索引后，账单库的 P99 延迟从 420ms 降到了 35ms。该方案只适用于单表 8,000 万行以内、峰值写入低于 4,000 TPS 的实例，跨区多活仍需走分片路由。
 - **校准要点**：删假想免责叠甲、假对比、两个空洞粗体标签与末尾空升华；保留“排除内存不足”这一真实故障排除信息，但拆掉工整的“不是因为……而是……”模板，并去掉“该索引 / 该账单库 / 本方案”的公文指代腔；字段名、延迟数字与全部适用前提完整保留，不硬塞“说白了”等口头禅。
 
 ## 2. 中文职场回复 / 邮件（删无依据吹捧，保留真实致谢、评价强度、双条件与能力情态）
@@ -53,7 +53,7 @@
 - **原文**：
   > As you know, our SLA requires 99.9% monthly uptime. An error was made on our end during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
 - **改后**：
-  > During Tuesday's deploy, checkout was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
+  > During Tuesday's deploy, the checkout endpoint was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
 - **校准要点**：直接交代故障，并单独成句给出基于 `99.9%` 的客观换算（显式标明 `in a 30-day month` 时间窗口），既不把单次 18 分钟停机过度推断为“全月整体未超 SLA”，也不顺手引入原文没有的破折号；被动推责改为主动担责；删掉空泛承诺，同时忠实保留原文“正在采取措施防止复发”，不凭空编造具体监控或回滚方案。
 
 ## 7. 应该保留不动的反例
