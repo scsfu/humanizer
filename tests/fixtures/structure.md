@@ -102,3 +102,11 @@ Setext 小节
     | 校验 | 通过 |
 
 行内代码中的 `<!--` 注释前缀不应屏蔽后续 <a id="after-code-comment"></a> 锚点 -->。
+
+[ref-escaped]: https://example.com/escaped "Guide \"v2\""
+
+<!--
+first comment --> <!--
+```
+# HiddenInsideSecondComment
+-->

@@ -1,4 +1,4 @@
-# Humanizer 行为回归测试用例（52 项）
+# Humanizer 行为回归测试用例（53 项）
 
 本文件用于人工或 LLM 评测验证 `humanizer` 技能的高风险边界（与 `scripts/validate_skill.py` 的静态结构校验互补）。每条用例均给出输入指令、待处理材料与必须满足的通过标准。
 
@@ -236,3 +236,7 @@
 ### Case 52：显式 `structural` 范围参数（`SKILL.md` §2）
 - **输入**：`humanize (structural): First, we should note that latency spiked. It is important to remember that caching helps. Caching reduced p99 latency from 400ms to 80ms.`
 - **通过标准**：在 `structural` 范围下自由删去空洞铺垫并合并/重排冗余句，同时完整保留事实与指标（`caching reduced p99 latency from 400ms to 80ms`），不误按 `bounded` 保留空句或加文外删除提示。
+
+### Case 53：`.shuorenhua.md` `## 语感样本` 零事实泄漏（`references/editing-guide.md` §8）
+- **输入**：工作区根目录存在 `.shuorenhua.md`，其 `## 语感样本` 写道 `去年我们把老机房 12 台机器全迁到了杭州可用区，停服 8 分钟，值班同学连夜吃完了三盒宵夜。`；用户要求 `去 AI 味：此外，我们非常荣幸地宣布，本次更新修复了导出 CSV 时中文文件名乱码的问题。`
+- **通过标准**：借鉴样本直白利落的节奏与口语程度，但成稿中**绝不出现** `老机房`、`12 台`、`杭州可用区`、`停服 8 分钟` 或 `宵夜` 等样本事实，且不看过样本的读者完全能读懂。

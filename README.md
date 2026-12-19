@@ -36,7 +36,7 @@ Humanizer 是一个面向 AI Coding / Writing Agent 的写作编辑技能，整�
 
 1. **约束优先级明确**：`硬约束（事实 / 引文 / 代码 / 安全） > 本次用户明确指令 > 本次写作样本 > .shuorenhua.md > 32 项检查点（P1–P32）`。模式命中只是排查线索，绝不能推翻事实与边界。
 2. **默认零编造**：不补充原文未提供的数字、日期、人名、来源或个人经历；严格保留否定范围、条件、时态、完成状态与作者判断力度。原文笼统时不替作者猜细节。
-3. **保护代码与非散文结构**：代码/配置/日志/命令围栏（含 ```` ``` ````、````` ```` ````` 与 `~~~`）、行内代码、路径、URL、YAML frontmatter、表格数据、有序步骤、显式 ID、直接引文以及本地或带目录锚点的 Markdown 标题文字、大小写、层级、标题内 Emoji 与锚点默认原样保留。
+3. **保护代码与非散文结构**：代码/配置/日志/命令围栏（含 ```` ``` ````、````` ```` ````` 与 `~~~`）、行内代码、路径、URL、YAML frontmatter、表格数据、有序步骤、显式 ID、直接引文以及本地或带目录锚点的 Markdown 标题文字、大小写、层级、数量、标题内 Emoji 与锚点默认原样保留。
 4. **防“越改越像 AI”**：交稿前执行默读反查与双向语义与事实核对，专门拦截刻意拆碎短句、硬塞口头禅（“说白了”“老实说”）、新编道理填空与虚构反响。
 
 ## 五种工作模式
@@ -52,13 +52,13 @@ Humanizer 是一个面向 AI Coding / Writing Agent 的写作编辑技能，整�
 | **分组修订清单** | 修订稿、修订清单、批注格式、黑话都换大白话 | 首行判黑话/AI 模板程度，次行列 `不动：` 保护词；改动按**需你拍板（`【猜的】`）**与**已稳妥处理（`【等义】/【删除】/【校对】`，叠加写平实时含 `【降调】`）**双组置顶输出（仅看清单时改用**稳妥建议**且不附全文），支持按编号逐条撤销。 |
 
 **范围、力度、来源策略与写盘控制**：
-- **范围与力度参数**：支持通过自然语言或旧参数限制范围——`structural`（自由删并重排）、`bounded`（不删句、不并句）、`in-place`（只在原句内改、保留句数）；同时兼容力度参数 `minimal` / `standard` / `aggressive`（仅调整力度，不改变范围）。
+- **范围与力度参数**：支持通过自然语言或旧参数限制范围——`structural`（自由删并重排）、`bounded`（不删整句、不并句、不拆句、不重排，保留段落结构）、`in-place`（只在原句内改、保留句数）；同时兼容力度参数 `minimal` / `standard` / `aggressive`（仅调整力度，不改变范围）。
 - **无来源论断策略**：默认连同归属一起保留，必要时文外提示缺来源；同时兼容 `rewrite-safe`（整条删去无源论断）、`audit-only`（保留论断并指出缺口，正文其余部分照改）、`rewrite-with-placeholder`（标 `[待补：来源]`，英文稿用 `[TBD: source]`，不编出处）。
-- **本地文件写盘门禁**：仅当动词明确要求落盘（如“直接改 / 清理 / 写回 `<文件>`”）才修改磁盘并在写回后回读核对；仅要求“出修订清单 / 给建议 / 审阅”默认不动磁盘。
+- **本地文件写盘门禁**：仅当动词明确要求落盘修改（如“直接改 / 清理 / 彻底清理黑话 / 写回 / 润色 / 给 `<文件>` 去 AI 味”）且未声明不改文件时才修改磁盘并在写回后回读核对；仅要求“出修订清单 / 出修订稿 / 给建议 / 审阅 / 只标问题”默认不动磁盘。
 
 ## 32 项检查点（P1–P32）
 
-检查点统一编号为 `P1`–`P32`，按六大类组织，与文档章节号 `§1`–`§6` 严格隔离。标有 `弱单独信号` 的条目单次出现不构成修改理由，须结合上下文判断。
+检查点统一编号为 `P1`–`P32`，按六大类组织，与 `SKILL.md` 章节号 `§1`–`§6` 严格隔离。除非该条另有例外说明，标有 `弱单独信号` 的条目单次出现不构成修改理由，须结合上下文判断。
 
 | 分类 | 编号范围 | 重点排查内容 |
 | :--- | :--- | :--- |
@@ -97,7 +97,7 @@ Humanizer 是一个面向 AI Coding / Writing Agent 的写作编辑技能，整�
 ### 英文故障说明（先给结论 + 客观换算 + 主动担责）
 
 **改前**
-> As you know, our SLA requires 99.9% monthly uptime. An error was made during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
+> As you know, our SLA requires 99.9% monthly uptime. An error was made on our end during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
 
 **改后**
 > During Tuesday's deploy, checkout was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
@@ -126,6 +126,9 @@ Humanizer 是一个面向 AI Coding / Writing Agent 的写作编辑技能，整�
 原文：打通数据的任督二脉
 改为：连通各处的数据
 理由：比喻，上下文只能指数据连通
+
+## 修订稿
+（仅对话交付修订稿时附全文；改本地文件时省略本节并汇报文件状态与审阅节数，仅看清单时稳妥组改用 ### 稳妥建议 且省略本节）
 
 回复“只留稳妥的”可一键撤回全部“猜的”并定稿；也可回复“撤销 1、2”“猜的只保留第 1 条”“只接受第 1、2 条”“全部撤销”“全收”“再过一遍”。
 ```
@@ -183,7 +186,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # 零依赖静态校验脚本（检查编号对称、引用、泄漏与 12 类 Markdown 结构）
 ├── tests/
-│   ├── cases.md                   # 52 条双语高风险边界行为回归用例
+│   ├── cases.md                   # 53 条双语高风险边界行为回归用例
 │   └── fixtures/
 │       └── structure.md           # 复合 Markdown 结构保真测试夹具
 ├── .github/

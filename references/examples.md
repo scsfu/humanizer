@@ -51,7 +51,7 @@
 ## 6. 英文工作回复 / 故障说明（先给结论 + 客观换算 + 主动担责 + 零过度推断）
 
 - **原文**：
-  > As you know, our SLA requires 99.9% monthly uptime. An error was made during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
+  > As you know, our SLA requires 99.9% monthly uptime. An error was made on our end during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
 - **改后**：
   > During Tuesday's deploy, checkout was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
 - **校准要点**：直接交代故障，并单独成句给出基于 `99.9%` 的客观换算（显式标明 `in a 30-day month` 时间窗口），既不把单次 18 分钟停机过度推断为“全月整体未超 SLA”，也不顺手引入原文没有的破折号；被动推责改为主动担责；删掉空泛承诺，同时忠实保留原文“正在采取措施防止复发”，不凭空编造具体监控或回滚方案。

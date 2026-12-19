@@ -34,7 +34,7 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 
 1. **Strict Priority Order**: `Hard constraints (facts / quotes / code / safety) > Explicit user instruction > Writing samples > .shuorenhua.md > 32 checkpoints (P1–P32)`. Pattern matches are clues, never overrides.
 2. **Zero Fabrication by Default**: Never add numbers, dates, names, sources, or anecdotes missing from the input. Preserve negation scope, conditions, tense, completion status, and the author's judgment strength.
-3. **Structure & Code Protection**: Code/config/log/command fences (```` ``` ````, ````` ```` `````, and `~~~`), inline code, paths, URLs, YAML frontmatter, table rows, ordered steps, explicit IDs, direct quotes, and local or TOC-anchored Markdown heading text, casing, hierarchy, heading Emoji, and anchors stay intact by default.
+3. **Structure & Code Protection**: Code/config/log/command fences (```` ``` ````, ````` ```` `````, and `~~~`), inline code, paths, URLs, YAML frontmatter, table rows, ordered steps, explicit IDs, direct quotes, and local or TOC-anchored Markdown heading text, casing, hierarchy, count, heading Emoji, and anchors stay intact by default.
 4. **Anti-Over-Editing Guardrails**: Every edit goes through a read-aloud check and a two-way fact check to prevent common rewriting artifacts—choppy fake-casual fragments, forced filler phrases, newly invented closing morals, or imagined reader reactions.
 
 ## Five Modes
@@ -48,17 +48,17 @@ It removes formulaic AI phrasing, throat-clearing run-ups, false contrasts, forc
 | **Grouped Revision List** | revision list / annotated edits / replace jargon | Classifies jargon/AI-template density, lists protected `不动：` terms, groups edits into **Needs Approval (`【猜的】`)** and **Safe Edits (`【等义】/【删除】/【校对】`, plus `【降调】` when combined with Plain mode)** (uses **Safe Suggestions / `### 稳妥建议`** without appending the full draft when only a revision list is requested), and supports per-item undo. |
 
 **Scope, Intensity, Source Policy & Disk-Write Controls**:
-- **Scope & Intensity**: Supports `structural` (free restructuring), `bounded` (keep sentence/paragraph boundaries), and `in-place` (edit strictly within existing sentences), plus legacy intensity flags `minimal` / `standard` / `aggressive` (adjusts intensity without changing scope).
+- **Scope & Intensity**: Supports `structural` (free restructuring), `bounded` (no deleting, merging, splitting, or reordering sentences; keep paragraph structure), and `in-place` (edit strictly within existing sentences and keep sentence count), plus legacy intensity flags `minimal` / `standard` / `aggressive` (adjusts intensity without changing scope).
 - **Unsourced-Claim Policy**: Keeps attribution intact by default and flags missing sources outside the body when needed; also supports `rewrite-safe` (remove unsourced claims), `audit-only` (keep claims and flag gaps while still editing the rest of the text), and `rewrite-with-placeholder` (insert `[待补：来源]` or `[TBD: source]` in English drafts without fabricating citations).
-- **Disk-Write Guard**: Local files are modified on disk only when the user's verb explicitly requests writing back; review or revision-list requests leave files untouched by default.
+- **Disk-Write Guard**: Local files are modified on disk only when the user's verb explicitly asks to edit or write back the file (e.g., "edit / clean / polish / humanize `<file>`" without saying "don't modify file"); review, suggestion, or revision-list requests leave files untouched by default.
 
 ## 32 Checkpoints (`P1`–`P32`)
 
-Checkpoints use `P1`–`P32` so they never collide with document sections `§1`–`§6`. Entries marked as weak standalone signals never trigger edits in isolation.
+Checkpoints use `P1`–`P32` so they never collide with `SKILL.md` sections `§1`–`§6`. Unless an entry notes a specific exception, entries marked as weak standalone signals never trigger edits in isolation.
 
 | Category | Range | Focus |
 | :--- | :--- | :--- |
-| **A. Staging Instead of Stating** | `P1`–`P5` | False contrasts ("not just X, but Y"), empty one-line closers & dramatic fragments, faux-deep aphorisms, staged run-ups & `"the part"` stand-ins, arguing with no one & phantom disclaimers |
+| **A. Staging Instead of Stating** (check first) | `P1`–`P5` | False contrasts ("not just X, but Y"), empty one-line closers & dramatic fragments, faux-deep aphorisms, staged run-ups & `"the part"` stand-ins, arguing with no one & phantom disclaimers |
 | **B. Rhythm by Rule** | `P6`–`P11` | Forced triads & paragraph templates, repeated openings, dash overuse, stacked qualifiers, forced compounds, unnecessary passive voice |
 | **C. Inflation & Borrowed Authority** | `P12`–`P18` | Overused AI vocabulary, inflated significance & generic reactions, vague association, shallow `-ing` tails, brochure language, vague authority appeals, avoiding `is`/`has` & synonym drift |
 | **D. Formatting by Rule** | `P19`–`P21` | Decorative bold & pseudo-lists, decorative headings & emoji clutter, punctuation & quote consistency (preserves Traditional Chinese `「」` and English quote style) |
@@ -80,7 +80,7 @@ Checkpoints use `P1`–`P32` so they never collide with document sections `§1`�
 ## Before / After Example
 
 **Before**
-> As you know, our SLA requires 99.9% monthly uptime. An error was made during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
+> As you know, our SLA requires 99.9% monthly uptime. An error was made on our end during Tuesday's deploy, and the checkout endpoint experienced 18 minutes of downtime. Overall, we remain deeply committed to reliability and are taking steps to ensure this doesn't happen again.
 
 **After**
 > During Tuesday's deploy, checkout was offline for 18 minutes due to an error on our end. Our 99.9% SLA allows about 43 minutes of downtime in a 30-day month. That was our mistake, and we're putting steps in place to prevent a repeat.
@@ -90,7 +90,7 @@ More bilingual examples (technical postmortems, workplace emails, casual rants, 
 <details>
 <summary>Expand Grouped Revision List & interactive undo example (Chinese output format)</summary>
 
-The Grouped Revision List uses fixed Chinese section headers (`判断：` / `不动：` / `### 需你拍板` / `### 已稳妥处理`) and accepts both Chinese and English undo commands (e.g., `undo 1, 2`, `keep safe edits only`, `accept all`).
+The Grouped Revision List uses fixed Chinese section headers (`判断：` / `不动：` / `### 需你拍板` / `### 已稳妥处理` / `### 稳妥建议`) and accepts both Chinese and English undo commands (e.g., `undo 1, 2`, `keep safe edits only`, `accept all`).
 
 ```text
 判断：黑话/AI 模板较多
@@ -111,6 +111,9 @@ The Grouped Revision List uses fixed Chinese section headers (`判断：` / `不
 原文：打通数据的任督二脉
 改为：连通各处的数据
 理由：比喻，上下文只能指数据连通
+
+## 修订稿
+（仅对话交付修订稿时附全文；改本地文件时省略本节并汇报文件状态与审阅节数，仅看清单时稳妥组改用 ### 稳妥建议 且省略本节）
 
 回复“只留稳妥的”可一键撤回全部“猜的”并定稿；也可回复“撤销 1、2”“猜的只保留第 1 条”“只接受第 1、2 条”“全部撤销”“全收”“再过一遍”。
 ```
@@ -165,7 +168,7 @@ humanizer/
 ├── scripts/
 │   └── validate_skill.py          # Zero-dependency validator (P1–P32 parity, refs, leaks, 12 Markdown guards)
 ├── tests/
-│   ├── cases.md                   # 52 behavioral regression cases (Chinese spec, bilingual inputs)
+│   ├── cases.md                   # 53 behavioral regression cases (Chinese spec, bilingual inputs)
 │   └── fixtures/
 │       └── structure.md           # Multi-element Markdown preservation fixture
 ├── .github/

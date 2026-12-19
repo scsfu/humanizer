@@ -33,6 +33,33 @@ REQUIRED_FILES = [
 EXPECTED_PATTERNS = list(range(1, 33))
 EXPECTED_WEAK_SIGNALS = {8, 9, 10, 11, 12, 21, 25}
 
+README_DETAILS_P1_P32_RE = re.compile(
+    r"<details>(?:(?!</details>).)*?P1[–-]P32(?:(?!</details>).)*?</details>",
+    flags=re.DOTALL,
+)
+
+REF_LINK_DEF_RE = re.compile(
+    r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[((?:\\.|[^\\\]\n])+)\]:"
+    r"(?:[ \t]*\r?\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<([^>\n]+)>|(\S+))"
+    r"(?:(?:[ \t]+|[ \t]*\r?\n(?: {0,3}>[ \t]?)*[ \t]*)"
+    r'(\"(?:\\.|[^\"\\\n])*\"|\'(?:\\.|[^\'\\\n])*\'|\((?:\\.|[^()\\\n])*\)))?[ \t]*$',
+    flags=re.MULTILINE,
+)
+
+AUTOLINK_RE = re.compile(
+    r"<((?:https?://|mailto:)[^>\s]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)>"
+)
+
+
+def _extract_readme_weak_signals(details_block: str) -> Set[int]:
+    weak: Set[int] = set()
+    for seg in re.split(r"[｜|\n]", details_block):
+        if "（弱单独信号）" in seg or "(weak standalone signal)" in seg:
+            nums = re.findall(r"`P(\d+)`", seg)
+            if nums:
+                weak.add(int(nums[-1]))
+    return weak
+
 FORBIDDEN_FRONTMATTER_KEYS = {
     "version",
     "compatibility",
@@ -101,10 +128,35 @@ def _parse_yaml_scalar(value: str) -> Tuple[str, Optional[str]]:
     return value, None
 
 
-def _strip_yaml_scalar(value: str) -> str:
-    """Strip inline comments (outside quotes) and surrounding quotes from a YAML scalar."""
-    parsed, _ = _parse_yaml_scalar(value)
-    return parsed
+def _split_yaml_key_value(line: str) -> Optional[Tuple[str, str]]:
+    """Split a top-level YAML `key: value` line, handling quoted keys containing colons."""
+    if not line:
+        return None
+    if line[0] in ("'", '"'):
+        quote = line[0]
+        out: List[str] = []
+        i = 1
+        while i < len(line):
+            if quote == '"' and line[i] == "\\" and i + 1 < len(line):
+                out.append(line[i + 1])
+                i += 2
+                continue
+            if quote == "'" and line[i] == "'" and i + 1 < len(line) and line[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            if line[i] == quote:
+                rest = line[i + 1 :].lstrip(" \t")
+                if rest.startswith(":"):
+                    return "".join(out), rest[1:]
+                return None
+            out.append(line[i])
+            i += 1
+        return None
+    if ":" not in line:
+        return None
+    key, raw_val = line.split(":", 1)
+    return key.strip(), raw_val
 
 
 def _leading_indent_cols(line: str) -> int:
@@ -180,12 +232,12 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
         if line[0].isspace():
             i += 1
             continue
-        if ":" not in line:
+        kv = _split_yaml_key_value(line)
+        if kv is None:
             errors.append(f"SKILL.md frontmatter 存在无法解析的行：{line!r}")
             i += 1
             continue
-        key, raw_val = line.split(":", 1)
-        key = key.strip()
+        key, raw_val = kv
         raw_trimmed = raw_val.strip()
         is_quoted = bool(raw_trimmed and raw_trimmed[0] in ("'", '"'))
         val_stripped, scalar_err = _parse_yaml_scalar(raw_val)
@@ -379,8 +431,9 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
 
             if in_html_comment:
                 if "-->" in unquoted_raw:
-                    in_html_comment = False
-                    prev_can_start_code = True
+                    end_pos = unquoted_raw.find("-->") + 3
+                    in_html_comment = _line_opens_unclosed_html_comment(unquoted_raw[end_pos:])
+                    prev_can_start_code = not in_html_comment
                 else:
                     prev_can_start_code = False
                 prev_blank = False
@@ -837,11 +890,7 @@ def check_optional_repo_docs(case_count: int, example_count: int = 0) -> List[st
                         )
 
         # Verify weak-alone signal parity inside any P1-P32 <details> summary block
-        details_m = re.search(
-            r"<details>(?:(?!</details>).)*?P1[–-]P32(?:(?!</details>).)*?</details>",
-            txt,
-            flags=re.DOTALL,
-        )
+        details_m = README_DETAILS_P1_P32_RE.search(txt)
         if details_m:
             details_block = details_m.group(0)
             readme_patterns = {int(n) for n in re.findall(r"`P(\d+)`", details_block)}
@@ -849,13 +898,7 @@ def check_optional_repo_docs(case_count: int, example_count: int = 0) -> List[st
                 errors.append(
                     f"{readme_name} 折叠清单中的检查点编号不完整或有误：期望 1..32，实际 {sorted(readme_patterns)}"
                 )
-            readme_weak = {
-                int(n)
-                for n in re.findall(
-                    r"`P(\d+)`[^｜|\n]*?(?:（弱单独信号）|\(weak standalone signal\))",
-                    details_block,
-                )
-            }
+            readme_weak = _extract_readme_weak_signals(details_block)
             if readme_weak != EXPECTED_WEAK_SIGNALS:
                 errors.append(
                     f"{readme_name} 折叠清单中的弱单独信号集合不一致：期望 {sorted(EXPECTED_WEAK_SIGNALS)}，实际 {sorted(readme_weak)}"
@@ -1088,12 +1131,8 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
 
     # Reference link definitions: [label]: https://... or [label]: <https://...> "optional title"
     ref_targets: List[str] = []
-    ref_re = re.compile(
-        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[((?:\\.|[^\\\]\n])+)\]:(?:[ \t]*\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
-        flags=re.MULTILINE,
-    )
     rem_chars = list(remaining)
-    for m in ref_re.finditer(remaining):
+    for m in REF_LINK_DEF_RE.finditer(remaining):
         dest = m.group(2) if m.group(2) is not None else m.group(3)
         title_suffix = f" {m.group(4)}" if m.group(4) else ""
         ref_targets.append(f"[{m.group(1)}]: {dest}{title_suffix}")
@@ -1103,10 +1142,7 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
     remaining_no_ref = "".join(rem_chars)
 
     # Autolinks <https://...> / <http://...> / <mailto:...> / <user@example.com>
-    for m in re.finditer(
-        r"<((?:https?://|mailto:)[^>\s]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)>",
-        remaining_no_ref,
-    ):
+    for m in AUTOLINK_RE.finditer(remaining_no_ref):
         targets.append(m.group(1))
 
     targets.extend(ref_targets)
@@ -1117,11 +1153,14 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
     """Extract HTML id attributes (excluding HTML comments & data-id/custom-id) and Markdown `{#id}` anchors."""
     ids: List[str] = []
     cleaned = _mask_html_comments_outside_inline_code(prose_no_code)
+    _, cleaned_no_links = _extract_inline_links(cleaned)
+    cleaned_no_links = REF_LINK_DEF_RE.sub(" ", cleaned_no_links)
+    cleaned_no_links = AUTOLINK_RE.sub(" ", cleaned_no_links)
     tag_re = re.compile(r"<[a-zA-Z][a-zA-Z0-9:-]*(\s+(?:\"[^\"]*\"|'[^']*'|[^>'\"])*)?>")
     attr_re = re.compile(
         r"(?<![a-zA-Z0-9_-])([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`/]+))"
     )
-    for tag_m in tag_re.finditer(cleaned):
+    for tag_m in tag_re.finditer(cleaned_no_links):
         attr_str = tag_m.group(1) or ""
         for am in attr_re.finditer(attr_str):
             if am.group(1).lower() == "id":
@@ -1129,19 +1168,8 @@ def extract_explicit_ids(prose_no_code: str) -> List[str]:
                 if val:
                     ids.append(val)
 
-    cleaned_no_tags = tag_re.sub(" ", cleaned)
-    _, cleaned_no_links = _extract_inline_links(cleaned_no_tags)
-    ref_re = re.compile(
-        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[((?:\\.|[^\\\]\n])+)\]:(?:[ \t]*\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<([^>\n]+)>|(\S+))(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
-        flags=re.MULTILINE,
-    )
-    cleaned_no_links = ref_re.sub(" ", cleaned_no_links)
-    cleaned_no_links = re.sub(
-        r"<(?:(?:https?://|mailto:)[^>\s]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)>",
-        " ",
-        cleaned_no_links,
-    )
-    for m in re.finditer(r"((?:\\)*)\{#([\w.:-]+)\}", cleaned_no_links):
+    cleaned_no_tags = tag_re.sub(" ", cleaned_no_links)
+    for m in re.finditer(r"((?:\\)*)\{#([\w.:-]+)\}", cleaned_no_tags):
         if len(m.group(1)) % 2 == 0:
             ids.append(m.group(2))
 
@@ -1314,17 +1342,8 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
 
     link_targets = extract_link_targets(prose_no_code)
     _, prose_no_links = _extract_inline_links(prose_no_code)
-    prose_no_links = re.sub(
-        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[(?:\\.|[^\\\]\n])+\]:(?:[ \t]*\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<[^>\n]+>|\S+)(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
-        " ",
-        prose_no_links,
-        flags=re.MULTILINE,
-    )
-    prose_no_links = re.sub(
-        r"<(?:(?:https?://|mailto:)[^>\s]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)>",
-        " ",
-        prose_no_links,
-    )
+    prose_no_links = REF_LINK_DEF_RE.sub(" ", prose_no_links)
+    prose_no_links = AUTOLINK_RE.sub(" ", prose_no_links)
     placeholders = re.findall(
         r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补(?:[：:][^\]\n]+)?\]",
         prose_no_links,
@@ -1939,11 +1958,7 @@ def run_self_test() -> List[str]:
         "<details><summary>Other</summary>`P99`</details>\n"
         "<details><summary>P1–P32</summary>`P1`</details>"
     )
-    m_two = re.search(
-        r"<details>(?:(?!</details>).)*?P1[–-]P32(?:(?!</details>).)*?</details>",
-        two_details,
-        flags=re.DOTALL,
-    )
+    m_two = README_DETAILS_P1_P32_RE.search(two_details)
     if not m_two or "`P99`" in m_two.group(0):
         errors.append(f"self-test 失败：<details> 正则跨块吞并了前序折叠块：{m_two.group(0) if m_two else None!r}")
 
@@ -2052,6 +2067,43 @@ def run_self_test() -> List[str]:
     if "\r\n" not in crlf_masked or " \n" in crlf_masked:
         errors.append(f"self-test 失败：跨行行内代码遮蔽破坏了 CRLF：{crlf_masked!r}")
 
+    # 8ag. Closing and re-opening an HTML comment on the same line must keep subsequent fences/headings suppressed
+    reopen_comment_md = b"<!--\nfirst --> <!--\n```\n# HiddenHeading\n-->\n# VisibleHeading\n"
+    reopen_struct = extract_markdown_structures(reopen_comment_md)
+    if reopen_struct["fenced_code"] or reopen_struct["headings"] != ["# VisibleHeading"]:
+        errors.append(
+            f"self-test 失败：同行闭合并重开 HTML 注释导致后续内容泄漏："
+            f"fenced={reopen_struct['fenced_code']!r}, headings={reopen_struct['headings']!r}"
+        )
+
+    # 8ah. Reference link definitions with escaped quotes in title and next-line titles must be tracked
+    esc_ref_diff = compare_markdown_bytes(
+        b'[doc]: https://example.com "Old \\"v1\\""\n',
+        b'[doc]: https://example.com "New \\"v2\\""\n',
+    )
+    if not esc_ref_diff:
+        errors.append("self-test 失败：含转义引号的引用式链接定义 title 变更漏报")
+    nl_ref_struct = extract_markdown_structures(b'[doc]: https://example.com\n  "Next Line Title"\n')
+    if nl_ref_struct["link_targets"] != ['[doc]: https://example.com "Next Line Title"']:
+        errors.append(f"self-test 失败：次行 title 引用式链接定义解析异常：{nl_ref_struct['link_targets']!r}")
+
+    # 8ai. Quoted YAML frontmatter key containing colon must parse intact
+    qkey_meta, qkey_errs = parse_frontmatter(
+        '---\nname: humanizer\n"a:b": kept\ndescription: ok\nlicense: MIT\n---\n'
+    )
+    if qkey_errs or qkey_meta.get("a:b") != "kept":
+        errors.append(f"self-test 失败：带冒号的引号 YAML 键解析异常：meta={qkey_meta!r}, errs={qkey_errs!r}")
+
+    # 8aj. HTML-like text inside inline link destination must not leak into explicit_ids
+    link_html_ids = extract_explicit_ids('[text](https://example.com/<a id="fake">) and <a id="real"></a>')
+    if link_html_ids != ["real"]:
+        errors.append(f"self-test 失败：链接目标内假 HTML 标签泄漏到显式 ID：{link_html_ids!r}")
+
+    # 8ak. README weak-signal extractor must attribute weak tag to the last P<n> in its segment
+    multi_item_weak = _extract_readme_weak_signals("- `P6` foo `P8` bar（弱单独信号）｜`P12` baz (weak standalone signal)")
+    if multi_item_weak != {8, 12}:
+        errors.append(f"self-test 失败：README 弱信号提取器跨项归属错误：{multi_item_weak!r}")
+
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
     if fixture_path.is_file():
@@ -2065,6 +2117,7 @@ def run_self_test() -> List[str]:
             or "commented-out" in fix_struct["explicit_ids"]
             or "non-anchor" in fix_struct["explicit_ids"]
             or any("NotAHeading" in h for h in fix_struct["headings"])
+            or any("HiddenInsideSecondComment" in h for h in fix_struct["headings"])
             or any("NotAStep" in s for s in fix_struct["ordered_steps"])
             or "https://example.com/ignored" in fix_struct["link_targets"]
         ):
