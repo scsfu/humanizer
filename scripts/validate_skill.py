@@ -136,6 +136,11 @@ def _parse_yaml_scalar(value: str) -> Tuple[str, Optional[str]]:
         return value, f"YAML 流式序列未闭合：{value!r}"
     if value.startswith("{") and not value.endswith("}"):
         return value, f"YAML 流式映射未闭合：{value!r}"
+    is_flow_collection = (value.startswith("[") and value.endswith("]")) or (
+        value.startswith("{") and value.endswith("}")
+    )
+    if not is_flow_collection and re.search(r":(?:[ \t]|$)", value):
+        return value, f"未加引号的 YAML 纯标量包含非法映射分隔符 ':'：{value!r}"
     return value, None
 
 
@@ -900,7 +905,13 @@ def check_cross_refs_and_paths(
                     and re.fullmatch(r"`?\s*(?:[–~～-]|至|到)\s*", sep_between)
                 ):
                     lo, hi = int(prev_item[2]), int(next_item[2])
-                    if lo + 1 < hi and (hi - lo) <= 50:
+                    target_top = sections_map.get(target, (set(), set()))[0]
+                    if lo > hi:
+                        errors.append(f"{rel} 引用了倒序章节区间：{target} §{lo}–§{hi}")
+                    elif hi - lo > 50:
+                        if lo in target_top and hi in target_top:
+                            errors.append(f"{rel} 引用了异常大跨度章节区间：{target} §{lo}–§{hi}")
+                    elif lo + 1 < hi:
                         for mid in range(lo + 1, hi):
                             verify_sec(rel, target, str(mid))
 
@@ -943,6 +954,11 @@ def check_tone_down_parity(skill_text: str, rev_text: str) -> List[str]:
     return errors
 
 
+def _extract_case_nums(content: str) -> List[int]:
+    cleaned = _mask_html_comments_outside_inline_code(strip_fenced_blocks(content))
+    return [int(n) for n in re.findall(r"^###\s+Case\s+(\d+)[：:]", cleaned, flags=re.MULTILINE)]
+
+
 def check_cases_and_readme_parity() -> Tuple[int, List[str]]:
     errors: List[str] = []
     cases_path = ROOT / "tests/cases.md"
@@ -950,7 +966,7 @@ def check_cases_and_readme_parity() -> Tuple[int, List[str]]:
         return 0, errors
 
     content = cases_path.read_text(encoding="utf-8").lstrip("\ufeff")
-    case_nums = [int(n) for n in re.findall(r"^###\s+Case\s+(\d+)[：:]", content, flags=re.MULTILINE)]
+    case_nums = _extract_case_nums(content)
     expected_seq = list(range(1, len(case_nums) + 1))
     if not case_nums:
         errors.append("tests/cases.md 未找到任何 `### Case NN：` 用例标题")
@@ -966,6 +982,54 @@ def check_cases_and_readme_parity() -> Tuple[int, List[str]]:
         )
 
     return len(case_nums), errors
+
+
+def _check_readme_doc_counts(
+    readme_name: str,
+    txt: str,
+    case_count: int,
+    example_count: int = 0,
+) -> List[str]:
+    errors: List[str] = []
+    prose_cleaned = _mask_html_comments_outside_inline_code(strip_fenced_blocks(txt))
+
+    if case_count > 0:
+        for line in txt.splitlines():
+            if "cases.md" in line:
+                m_cnt = re.search(r"#\s*(\d+)\s*(?:条|(?:bilingual\s+)?behavioral\b|bilingual\b)", line)
+                if m_cnt and int(m_cnt.group(1)) != case_count:
+                    errors.append(
+                        f"{readme_name} 声明 tests/cases.md 为 {m_cnt.group(1)} 条用例，实际为 {case_count} 条"
+                    )
+        for m_prose in re.finditer(
+            r"(?<!\d)(\d+)\s*(?:(?:条|项)(?:双语)?(?:高风险边界)?(?:行为)?回归用例|(?:bilingual\s+)?behavioral\s+regression\s+cases\b)",
+            prose_cleaned,
+            flags=re.IGNORECASE,
+        ):
+            if int(m_prose.group(1)) != case_count:
+                errors.append(
+                    f"{readme_name} 正文声明回归用例数为 {m_prose.group(1)}，实际为 {case_count} 条"
+                )
+
+    if example_count > 0:
+        for line in txt.splitlines():
+            if "examples.md" in line:
+                m_ex = re.search(r"#\s*(\d+)\s*(?:类|个|calibrated\b|scenarios?\b)", line)
+                if m_ex and int(m_ex.group(1)) != example_count:
+                    errors.append(
+                        f"{readme_name} 声明 references/examples.md 为 {m_ex.group(1)} 类场景，实际为 {example_count} 类"
+                    )
+        for m_prose in re.finditer(
+            r"(?<!\d)(\d+)\s*(?:(?:类|个)(?:场景)?校准示例|calibrated\s+(?:editing\s+)?scenarios\b)",
+            prose_cleaned,
+            flags=re.IGNORECASE,
+        ):
+            if int(m_prose.group(1)) != example_count:
+                errors.append(
+                    f"{readme_name} 正文声明校准示例数为 {m_prose.group(1)}，实际为 {example_count} 类"
+                )
+
+    return errors
 
 
 def check_optional_repo_docs(case_count: int, example_count: int = 0) -> List[str]:
@@ -1011,23 +1075,7 @@ def check_optional_repo_docs(case_count: int, example_count: int = 0) -> List[st
             if not (ROOT / rel_path).is_file():
                 errors.append(f"{readme_name} 引用了不存在的仓库路径：{rel_path}")
 
-        if case_count > 0:
-            for line in txt.splitlines():
-                if "cases.md" in line:
-                    m_cnt = re.search(r"#\s*(\d+)\s*(?:条|(?:bilingual\s+)?behavioral\b|bilingual\b)", line)
-                    if m_cnt and int(m_cnt.group(1)) != case_count:
-                        errors.append(
-                            f"{readme_name} 声明 tests/cases.md 为 {m_cnt.group(1)} 条用例，实际为 {case_count} 条"
-                        )
-
-        if example_count > 0:
-            for line in txt.splitlines():
-                if "examples.md" in line:
-                    m_ex = re.search(r"#\s*(\d+)\s*(?:类|个|calibrated\b|scenarios?\b)", line)
-                    if m_ex and int(m_ex.group(1)) != example_count:
-                        errors.append(
-                            f"{readme_name} 声明 references/examples.md 为 {m_ex.group(1)} 类场景，实际为 {example_count} 类"
-                        )
+        errors.extend(_check_readme_doc_counts(readme_name, txt, case_count, example_count))
 
         # Verify weak-alone signal parity inside any P1-P32 <details> summary block
         details_m = README_DETAILS_P1_P32_RE.search(txt)
@@ -1294,10 +1342,13 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
     return targets
 
 
-def extract_explicit_ids(prose_no_code: str) -> List[str]:
+def extract_explicit_ids(prose_no_code: str, *, already_masked: bool = False) -> List[str]:
     """Extract HTML id / <a name> attributes (excluding HTML comments & data-id) and Markdown `{#id}` anchors."""
     ids: List[str] = []
-    _, cleaned_no_code = extract_and_mask_inline_code(prose_no_code)
+    if already_masked:
+        cleaned_no_code = prose_no_code
+    else:
+        _, cleaned_no_code = extract_and_mask_inline_code(prose_no_code)
     _, cleaned_no_links = _extract_inline_links(cleaned_no_code)
     cleaned_no_links = REF_LINK_DEF_RE.sub(" ", cleaned_no_links)
     cleaned_no_links = AUTOLINK_RE.sub(" ", cleaned_no_links)
@@ -1545,7 +1596,7 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
             in_ordered_list = False
             in_lazy_cont = False
 
-    explicit_ids = extract_explicit_ids(prose_no_code)
+    explicit_ids = extract_explicit_ids(prose_no_code, already_masked=True)
 
     return {
         "line_endings": line_endings,
@@ -2332,6 +2383,65 @@ def run_self_test() -> List[str]:
     bare_weak = _extract_readme_weak_signals("- P8 dash (weak standalone signal)｜`P9` qualifiers (weak standalone signal)")
     if bare_weak != {8, 9}:
         errors.append(f"self-test 失败：README 弱信号提取器未兼容无反引号编号：{bare_weak!r}")
+
+    # 8aw. _parse_yaml_scalar / parse_frontmatter must reject unquoted `: ` or trailing `:` in plain scalars
+    colon_fm_errs = parse_frontmatter("---\nname: humanizer\ndescription: a: b\nlicense: MIT\n---\n")[1]
+    if not any("映射分隔符" in e for e in colon_fm_errs):
+        errors.append(f"self-test 失败：parse_frontmatter 未拦截未加引号纯标量中的 ': '：{colon_fm_errs!r}")
+    trailing_colon_errs = parse_frontmatter("---\nname: humanizer\ndescription: trailing:\nlicense: MIT\n---\n")[1]
+    if not any("映射分隔符" in e for e in trailing_colon_errs):
+        errors.append(f"self-test 失败：parse_frontmatter 未拦截纯标量末尾 ':'：{trailing_colon_errs!r}")
+    url_fm_meta, url_fm_errs = parse_frontmatter(
+        "---\nname: humanizer\ndescription: see https://example.com at 12:30\nlicense: MIT\n---\n"
+    )
+    if url_fm_errs or "https://example.com" not in url_fm_meta.get("description", ""):
+        errors.append(f"self-test 失败：parse_frontmatter 误伤 URL 或时间标量：meta={url_fm_meta!r}, errs={url_fm_errs!r}")
+    quoted_colon_meta, quoted_colon_errs = parse_frontmatter(
+        '---\nname: humanizer\ndescription: "a: b"\nlicense: MIT\n---\n'
+    )
+    if quoted_colon_errs or quoted_colon_meta.get("description") != "a: b":
+        errors.append(
+            f"self-test 失败：parse_frontmatter 误伤带引号冒号标量：meta={quoted_colon_meta!r}, errs={quoted_colon_errs!r}"
+        )
+
+    # 8ax. check_cross_refs_and_paths must reject reversed (`§3–§1`) and oversized (`§1–§60`) ranges
+    rev_range_errs = check_cross_refs_and_paths(
+        {"SKILL.md": "## 1. A\n## 2. B\n## 3. C\nSee SKILL.md §3–§1.\n"},
+        existing_paths={"SKILL.md"},
+    )
+    if not any("倒序章节区间" in e for e in rev_range_errs):
+        errors.append(f"self-test 失败：未拦截倒序区间交叉引用 §3–§1：{rev_range_errs!r}")
+    huge_range_errs = check_cross_refs_and_paths(
+        {"SKILL.md": "## 1. A\n## 60. Z\nSee SKILL.md §1–§60.\n"},
+        existing_paths={"SKILL.md"},
+    )
+    if not any("异常大跨度章节区间" in e for e in huge_range_errs):
+        errors.append(f"self-test 失败：未拦截超大跨度区间交叉引用 §1–§60：{huge_range_errs!r}")
+
+    # 8ay. _extract_case_nums must ignore `### Case` headings inside fenced blocks and HTML comments
+    fenced_cases_doc = (
+        "### Case 01：Real\n```markdown\n### Case 99：InFence\n```\n<!-- ### Case 98：InComment -->\n### Case 02：Real2\n"
+    )
+    if _extract_case_nums(fenced_cases_doc) != [1, 2]:
+        errors.append(f"self-test 失败：_extract_case_nums 误提取围栏或注释内的用例标题：{_extract_case_nums(fenced_cases_doc)!r}")
+
+    # 8az. _check_readme_doc_counts must catch stale prose counts and ignore HTML comments
+    stale_readme_errs = _check_readme_doc_counts(
+        "README.md",
+        "包含 58 条双语高风险边界行为回归用例与 6 类场景校准示例。\n<!-- 99 条回归用例 -->\n",
+        case_count=60,
+        example_count=7,
+    )
+    if len(stale_readme_errs) != 2:
+        errors.append(f"self-test 失败：_check_readme_doc_counts 未准确拦截正文中的过期计数：{stale_readme_errs!r}")
+
+    # 8ba. extract_explicit_ids(already_masked=True) must match standard extraction on pre-masked prose
+    _, pre_masked = extract_and_mask_inline_code('Text `<div id="fake">` <a name="real-a"></a> {#real-md}')
+    if extract_explicit_ids(pre_masked, already_masked=True) != ["real-a", "real-md"]:
+        errors.append(
+            f"self-test 失败：extract_explicit_ids(already_masked=True) 结果异常："
+            f"{extract_explicit_ids(pre_masked, already_masked=True)!r}"
+        )
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
