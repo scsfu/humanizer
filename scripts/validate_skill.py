@@ -65,11 +65,11 @@ MAX_SHUORENHUA_EXAMPLE_LINES = 50
 MAX_SKILL_BYTES = 24_000
 
 
-def _strip_yaml_scalar(value: str) -> str:
-    """Strip inline comments (outside quotes) and surrounding quotes from a YAML scalar."""
+def _parse_yaml_scalar(value: str) -> Tuple[str, Optional[str]]:
+    """Parse a YAML scalar, returning (value, error_message_or_none)."""
     value = value.strip()
     if not value or value.startswith("#"):
-        return ""
+        return "", None
     if value[0] in ("'", '"'):
         quote = value[0]
         out: List[str] = []
@@ -86,15 +86,52 @@ def _strip_yaml_scalar(value: str) -> str:
                 i += 2
                 continue
             if value[i] == quote:
-                return "".join(out)
+                rest = value[i + 1 :]
+                rest_stripped = rest.strip()
+                if rest_stripped and not (rest[0] in (" ", "\t") and rest_stripped.startswith("#")):
+                    return "".join(out), f"引号标量闭合后存在非法尾随内容：{rest_stripped!r}"
+                return "".join(out), None
             out.append(value[i])
             i += 1
-        return "".join(out)
+        return "".join(out), f"引号标量未正确闭合：{value!r}"
     # Unquoted scalar: strip inline `# ...` comment preceded by whitespace
     comment_match = re.search(r"[ \t]+#", value)
     if comment_match:
         value = value[: comment_match.start()].rstrip()
-    return value
+    return value, None
+
+
+def _strip_yaml_scalar(value: str) -> str:
+    """Strip inline comments (outside quotes) and surrounding quotes from a YAML scalar."""
+    parsed, _ = _parse_yaml_scalar(value)
+    return parsed
+
+
+def _leading_indent_cols(line: str) -> int:
+    cols = 0
+    for ch in line:
+        if ch == " ":
+            cols += 1
+        elif ch == "\t":
+            cols += 4 - (cols % 4)
+        else:
+            break
+    return cols
+
+
+def _dedent_by_cols(line: str, target_cols: int) -> str:
+    cols = 0
+    idx = 0
+    while idx < len(line) and cols < target_cols:
+        if line[idx] == " ":
+            cols += 1
+            idx += 1
+        elif line[idx] == "\t":
+            cols += 4 - (cols % 4)
+            idx += 1
+        else:
+            break
+    return line[idx:]
 
 
 def extract_frontmatter_block(text: str, *, strict_yaml: bool = True) -> str:
@@ -151,7 +188,9 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
         key = key.strip()
         raw_trimmed = raw_val.strip()
         is_quoted = bool(raw_trimmed and raw_trimmed[0] in ("'", '"'))
-        val_stripped = _strip_yaml_scalar(raw_val)
+        val_stripped, scalar_err = _parse_yaml_scalar(raw_val)
+        if scalar_err:
+            errors.append(f"SKILL.md frontmatter 字段 {key!r} 解析失败：{scalar_err}")
         if not is_quoted and re.match(r"^[|>](?:[+-]?\d?|\d[+-]?)$", val_stripped):
             raw_block: List[str] = []
             i += 1
@@ -166,8 +205,8 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
                 else:
                     break
             non_empty = [ln for ln in raw_block if ln.strip()]
-            min_indent = min((len(ln) - len(ln.lstrip(" \t")) for ln in non_empty), default=0)
-            dedented = [ln[min_indent:] if ln.strip() else "" for ln in raw_block]
+            min_cols = min((_leading_indent_cols(ln) for ln in non_empty), default=0)
+            dedented = [_dedent_by_cols(ln, min_cols) if ln.strip() else "" for ln in raw_block]
             if val_stripped.startswith("|"):
                 meta[key] = "\n".join(dedented).strip()
             else:
@@ -220,6 +259,59 @@ def _match_fence_open(line: str, *, allow_indented: bool = False) -> Optional[Tu
     bq_re = r"(?: {0,3}>[ \t]?){" + str(bq_depth) + r"}" if bq_depth else ""
     indent_cols = len(indent_str.expandtabs(4))
     return bq_re, fence_char, len(fence), indent_cols
+
+
+def _line_opens_unclosed_html_comment(line: str) -> bool:
+    """Return True if line opens an unescaped HTML comment outside inline code without closing it on the same line."""
+    i = 0
+    n = len(line)
+    in_comment = False
+    while i < n:
+        if in_comment:
+            end = line.find("-->", i)
+            if end == -1:
+                return True
+            in_comment = False
+            i = end + 3
+            continue
+        if line[i] == "\\":
+            j = i
+            while j < n and line[j] == "\\":
+                j += 1
+            if (j - i) % 2 == 1 and j < n and (line[j] == "`" or line.startswith("<!--", j)):
+                i = j + 1
+                continue
+            i = j
+            continue
+        if line[i] == "`":
+            j = i
+            while j < n and line[j] == "`":
+                j += 1
+            tick_len = j - i
+            k = j
+            found = -1
+            while k < n:
+                if line[k] == "`":
+                    m = k
+                    while m < n and line[m] == "`":
+                        m += 1
+                    if m - k == tick_len:
+                        found = m
+                        break
+                    k = m
+                else:
+                    k += 1
+            if found != -1:
+                i = found
+                continue
+            i = j
+            continue
+        if line.startswith("<!--", i):
+            in_comment = True
+            i += 4
+            continue
+        i += 1
+    return in_comment
 
 
 def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
@@ -315,8 +407,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             else:
                 in_indented_code = False
                 if html_comment_open_re.match(unquoted_raw):
-                    open_idx = unquoted_raw.find("<!--")
-                    if "-->" not in unquoted_raw[open_idx + 4 :]:
+                    if _line_opens_unclosed_html_comment(unquoted_raw):
                         in_html_comment = True
                         prev_can_start_code = False
                     else:
@@ -363,6 +454,9 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                         list_content_col = 0
                         prev_can_start_code = False
                 else:
+                    prev_can_start_code = False
+                if _line_opens_unclosed_html_comment(unquoted_raw):
+                    in_html_comment = True
                     prev_can_start_code = False
                 prev_blank = False
                 prose_lines.append(line)
@@ -447,12 +541,12 @@ def _mask_html_comments_outside_inline_code(text: str) -> str:
             continue
         if text.startswith("<!--", i):
             end = text.find("-->", i + 4)
-            if end != -1:
-                for idx in range(i, end + 3):
-                    if out[idx] != "\n":
-                        out[idx] = " "
-                i = end + 3
-                continue
+            close_end = end + 3 if end != -1 else n
+            for idx in range(i, close_end):
+                if out[idx] not in ("\n", "\r"):
+                    out[idx] = " "
+            i = close_end
+            continue
         i += 1
     return "".join(out)
 
@@ -834,12 +928,11 @@ def extract_and_mask_inline_code(prose: str) -> Tuple[List[str], str]:
     while i < n:
         if prose.startswith("<!--", i):
             end_comment = prose.find("-->", i + 4)
-            if end_comment != -1:
-                close_end = end_comment + 3
-                masked_chunk = "".join("\n" if ch == "\n" else " " for ch in prose[i:close_end])
-                out_chars.append(masked_chunk)
-                i = close_end
-                continue
+            close_end = end_comment + 3 if end_comment != -1 else n
+            masked_chunk = "".join(ch if ch in ("\n", "\r") else " " for ch in prose[i:close_end])
+            out_chars.append(masked_chunk)
+            i = close_end
+            continue
 
         if prose[i] == "\\":
             j = i
@@ -879,7 +972,7 @@ def extract_and_mask_inline_code(prose: str) -> Tuple[List[str], str]:
             if close_pos != -1:
                 spans.append(prose[i:close_pos])
                 # Preserve newlines when masking so line-based regexes stay aligned
-                masked_chunk = "".join("\n" if ch == "\n" else " " for ch in prose[i:close_pos])
+                masked_chunk = "".join(ch if ch in ("\n", "\r") else " " for ch in prose[i:close_pos])
                 out_chars.append(masked_chunk)
                 i = close_pos
             else:
@@ -980,7 +1073,7 @@ def _extract_inline_links(text: str) -> Tuple[List[str], str]:
                     if raw_dest:
                         targets.append(raw_dest)
                     for idx in range(i, p + 1):
-                        if masked[idx] != "\n":
+                        if masked[idx] not in ("\n", "\r"):
                             masked[idx] = " "
                     i = p + 1
                     continue
@@ -1005,7 +1098,7 @@ def extract_link_targets(prose_no_code: str) -> List[str]:
         title_suffix = f" {m.group(4)}" if m.group(4) else ""
         ref_targets.append(f"[{m.group(1)}]: {dest}{title_suffix}")
         for idx in range(m.start(), m.end()):
-            if rem_chars[idx] != "\n":
+            if rem_chars[idx] not in ("\n", "\r"):
                 rem_chars[idx] = " "
     remaining_no_ref = "".join(rem_chars)
 
@@ -1220,9 +1313,21 @@ def extract_markdown_structures(raw_bytes: bytes) -> Dict[str, object]:
     headings = [text_val for _, text_val in sorted(heading_entries, key=lambda pair: pair[0])]
 
     link_targets = extract_link_targets(prose_no_code)
+    _, prose_no_links = _extract_inline_links(prose_no_code)
+    prose_no_links = re.sub(
+        r"^(?: {0,3}>[ \t]?)*[ \t]{0,3}\[(?:\\.|[^\\\]\n])+\]:(?:[ \t]*\n(?: {0,3}>[ \t]?)*)?[ \t]*(?:<[^>\n]+>|\S+)(?:[ \t]+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?[ \t]*$",
+        " ",
+        prose_no_links,
+        flags=re.MULTILINE,
+    )
+    prose_no_links = re.sub(
+        r"<(?:(?:https?://|mailto:)[^>\s]+|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+)>",
+        " ",
+        prose_no_links,
+    )
     placeholders = re.findall(
         r"\[TBD(?:[：:][^\]\n]+)?\]|\{\{[^}\n]+\}\}|\[待补(?:[：:][^\]\n]+)?\]",
-        prose_no_code,
+        prose_no_links,
         flags=re.IGNORECASE,
     )
 
@@ -1909,6 +2014,43 @@ def run_self_test() -> List[str]:
     )
     if tab_errs or tab_meta.get("description") != "line 1\nline 2":
         errors.append(f"self-test 失败：YAML Tab 缩进块标量解析异常：meta={tab_meta!r}, errs={tab_errs!r}")
+
+    # 8ac. Mid-line multi-line HTML comment containing a bare fence must not swallow following headings
+    mid_comment_md = b"Intro <!--\n```\n-->\n# After Mid Comment\n"
+    mid_comment_struct = extract_markdown_structures(mid_comment_md)
+    if mid_comment_struct["fenced_code"] or mid_comment_struct["headings"] != ["# After Mid Comment"]:
+        errors.append(
+            f"self-test 失败：行中开启的多行 HTML 注释内裸围栏误吞了后续标题："
+            f"fenced={mid_comment_struct['fenced_code']!r}, headings={mid_comment_struct['headings']!r}"
+        )
+
+    # 8ad. Unclosed HTML comment must consistently mask inline code, explicit IDs, and fences through EOF
+    unclosed_comment_md = b'Visible\n<!-- unclosed `code` <a id="hidden"></a>\n```\necho hi\n```\n'
+    unclosed_struct = extract_markdown_structures(unclosed_comment_md)
+    if unclosed_struct["inline_code"] or unclosed_struct["explicit_ids"] or unclosed_struct["fenced_code"]:
+        errors.append(
+            f"self-test 失败：未闭合 HTML 注释内容泄漏到提取器：{unclosed_struct!r}"
+        )
+
+    # 8ae. Quoted YAML scalar with trailing garbage must be rejected; mixed space/tab block scalar must dedent cleanly
+    _, bad_yaml_errs = parse_frontmatter('---\nname: humanizer\ndescription: ok\nlicense: "MIT" garbage\n---\n')
+    if not bad_yaml_errs:
+        errors.append("self-test 失败：YAML 引号闭合后的非法尾随内容未被拦截")
+    mixed_meta, mixed_errs = parse_frontmatter(
+        "---\nname: humanizer\ndescription: |\n    line 1\n\tline 2\nlicense: MIT\n---\n"
+    )
+    if mixed_errs or mixed_meta.get("description") != "line 1\nline 2":
+        errors.append(f"self-test 失败：YAML 空格与 Tab 混用缩进块标量解析异常：meta={mixed_meta!r}, errs={mixed_errs!r}")
+
+    # 8af. Placeholders inside inline link labels/URLs must not trigger false positives; CRLF must stay intact when masking
+    link_tbd_struct = extract_markdown_structures(b"[TBD](https://example.com/[TBD]) and real [TBD: fill]\n")
+    if link_tbd_struct["placeholders"] != ["[TBD: fill]"]:
+        errors.append(
+            f"self-test 失败：链接内 [TBD] 被误提取为占位符：{link_tbd_struct['placeholders']!r}"
+        )
+    _, crlf_masked = extract_and_mask_inline_code("foo\r\n`a\r\nb`\r\n")
+    if "\r\n" not in crlf_masked or " \n" in crlf_masked:
+        errors.append(f"self-test 失败：跨行行内代码遮蔽破坏了 CRLF：{crlf_masked!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
