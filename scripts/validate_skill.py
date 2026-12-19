@@ -166,7 +166,7 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, str], List[str]]:
                 else:
                     break
             non_empty = [ln for ln in raw_block if ln.strip()]
-            min_indent = min((len(ln) - len(ln.lstrip(" ")) for ln in non_empty), default=0)
+            min_indent = min((len(ln) - len(ln.lstrip(" \t")) for ln in non_empty), default=0)
             dedented = [ln[min_indent:] if ln.strip() else "" for ln in raw_block]
             if val_stripped.startswith("|"):
                 meta[key] = "\n".join(dedented).strip()
@@ -239,6 +239,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
     fence_len = 0
     fence_indent_cols = 0
     fence_min_close_col = 0
+    fence_max_close_col = 0
     buf: List[str] = []
 
     bq_prefix_re = re.compile(r"^(?: {0,3}>[ \t]?)+")
@@ -246,7 +247,9 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
     atx_heading_re = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+|$)")
     thematic_break_re = re.compile(r"^ {0,3}(?:[-*_][ \t]*){3,}$")
     list_item_re = re.compile(r"^ {0,3}(?:[-*+]|\d+[.)])\s+")
+    html_comment_open_re = re.compile(r"^ {0,3}<!--")
     in_indented_code = False
+    in_html_comment = False
     in_list = False
     list_content_col = 0
     prev_can_start_code = True
@@ -264,7 +267,9 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             fence_len = 0
             fence_indent_cols = 0
             fence_min_close_col = 0
+            fence_max_close_col = 0
             in_indented_code = False
+            in_html_comment = False
             prev_can_start_code = True
             prev_blank = True
 
@@ -273,11 +278,23 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             unquoted_raw = bq_prefix_re.sub("", line)
             if bq != prev_bq:
                 in_indented_code = False
+                in_html_comment = False
                 in_list = False
                 list_content_col = 0
                 prev_can_start_code = True
                 prev_blank = True
                 prev_bq = bq
+
+            if in_html_comment:
+                if "-->" in unquoted_raw:
+                    in_html_comment = False
+                    prev_can_start_code = True
+                else:
+                    prev_can_start_code = False
+                prev_blank = False
+                prose_lines.append(line)
+                stripped_lines.append(line)
+                continue
 
             if not unquoted_raw.strip():
                 prev_can_start_code = True
@@ -297,12 +314,32 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 opened = _match_fence_open(line, allow_indented=True) if in_list else None
             else:
                 in_indented_code = False
+                if html_comment_open_re.match(unquoted_raw):
+                    open_idx = unquoted_raw.find("<!--")
+                    if "-->" not in unquoted_raw[open_idx + 4 :]:
+                        in_html_comment = True
+                        prev_can_start_code = False
+                    else:
+                        prev_can_start_code = True
+                    prev_blank = False
+                    prose_lines.append(line)
+                    stripped_lines.append(line)
+                    continue
                 opened = _match_fence_open(line, allow_indented=False)
 
             if opened:
                 in_fence = True
                 bq_re, fence_char, fence_len, fence_indent_cols = opened
-                fence_min_close_col = max(list_content_col, fence_indent_cols - 3) if fence_indent_cols >= 4 else 0
+                if fence_indent_cols >= 4:
+                    if list_content_col > 0 and fence_indent_cols <= list_content_col + 3:
+                        fence_min_close_col = list_content_col
+                        fence_max_close_col = list_content_col + 3
+                    else:
+                        fence_min_close_col = max(1, fence_indent_cols - 3)
+                        fence_max_close_col = fence_indent_cols + 3
+                else:
+                    fence_min_close_col = 0
+                    fence_max_close_col = 3
                 buf = [line]
                 if prose_lines and prose_lines[-1] != "":
                     prose_lines.append("")
@@ -339,7 +376,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
             if cm:
                 close_cols = len(cm.group(1).expandtabs(4))
                 if fence_indent_cols >= 4:
-                    is_valid_close = max(1, fence_min_close_col) <= close_cols <= fence_indent_cols + 3
+                    is_valid_close = max(1, fence_min_close_col) <= close_cols <= fence_max_close_col
                 else:
                     is_valid_close = close_cols <= 3 and "\t" not in cm.group(1)
             if is_valid_close:
@@ -351,6 +388,7 @@ def _split_fenced_lines(text: str) -> Tuple[List[str], List[str], List[str]]:
                 fence_len = 0
                 fence_indent_cols = 0
                 fence_min_close_col = 0
+                fence_max_close_col = 0
                 in_indented_code = False
                 prev_can_start_code = True
                 prev_blank = False
@@ -377,7 +415,7 @@ def _mask_html_comments_outside_inline_code(text: str) -> str:
             j = i
             while j < n and text[j] == "\\":
                 j += 1
-            if (j - i) % 2 == 1 and j < n and text[j] == "`":
+            if (j - i) % 2 == 1 and j < n and (text[j] == "`" or text.startswith("<!--", j)):
                 i = j + 1
                 continue
             i = j
@@ -808,7 +846,7 @@ def extract_and_mask_inline_code(prose: str) -> Tuple[List[str], str]:
             while j < n and prose[j] == "\\":
                 j += 1
             run_len = j - i
-            if run_len % 2 == 1 and j < n and prose[j] == "`":
+            if run_len % 2 == 1 and j < n and (prose[j] == "`" or prose.startswith("<!--", j)):
                 out_chars.append(prose[i : j + 1])
                 i = j + 1
                 continue
@@ -1829,6 +1867,48 @@ def run_self_test() -> List[str]:
         errors.append(
             f"self-test 失败：列表缩进围栏被小于列表内容列宽的反引号提前闭合：{list_under_indent['fenced_code']!r}"
         )
+
+    # 8y. Bare fence inside a multi-line HTML comment must not swallow the closing --> or later headings
+    comment_fence = extract_markdown_structures(b"<!--\n```\n-->\n# After Comment\n")
+    if comment_fence["fenced_code"] or comment_fence["headings"] != ["# After Comment"]:
+        errors.append(
+            f"self-test 失败：多行 HTML 注释内的裸围栏吞掉了后续内容："
+            f"fenced={comment_fence['fenced_code']!r}, headings={comment_fence['headings']!r}"
+        )
+    comment_sec, _ = extract_sections("<!--\n```\n-->\n## 1. Real After Comment\n")
+    if comment_sec != {1}:
+        errors.append(f"self-test 失败：extract_sections 受 HTML 注释内裸围栏干扰：{comment_sec!r}")
+
+    # 8z. Over-indented closing fence inside a list item (> list_content_col + 3) must not close the fence
+    list_over_indent = extract_markdown_structures(
+        b"- item\n"
+        b"    ```bash\n"
+        b"    echo line1\n"
+        b"       ```\n"
+        b"    echo line2\n"
+        b"    ```\n"
+    )
+    if len(list_over_indent["fenced_code"]) != 1 or "echo line2" not in list_over_indent["fenced_code"][0]:
+        errors.append(
+            f"self-test 失败：列表缩进围栏被超出 list_content_col+3 的反引号提前闭合：{list_over_indent['fenced_code']!r}"
+        )
+
+    # 8aa. Backslash-escaped HTML comment opener (\<!--) must not mask subsequent visible anchors/sections
+    esc_comment_ids = extract_explicit_ids(r'\<!-- <a id="visible"></a> -->')
+    if esc_comment_ids != ["visible"]:
+        errors.append(f"self-test 失败：转义的 \\<!-- 误遮蔽了可见显式 ID：{esc_comment_ids!r}")
+    esc_comment_struct = extract_markdown_structures(b'\\<!-- <a id="visible"></a> -->\n')
+    if esc_comment_struct["explicit_ids"] != ["visible"]:
+        errors.append(
+            f"self-test 失败：extract_markdown_structures 中转义的 \\<!-- 误遮蔽了显式 ID：{esc_comment_struct['explicit_ids']!r}"
+        )
+
+    # 8ab. Tab-indented YAML block scalar must dedent tabs consistently across lines
+    tab_meta, tab_errs = parse_frontmatter(
+        "---\nname: humanizer\ndescription: |\n\tline 1\n\tline 2\nlicense: MIT\n---\n"
+    )
+    if tab_errs or tab_meta.get("description") != "line 1\nline 2":
+        errors.append(f"self-test 失败：YAML Tab 缩进块标量解析异常：meta={tab_meta!r}, errs={tab_errs!r}")
 
     # 9. Fixture file smoke check (if present)
     fixture_path = ROOT / "tests/fixtures/structure.md"
